@@ -50,13 +50,13 @@
     historyId: null, progressId: "a01-hip-thrust", programId: "a",
     workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
 
-  function writeState(value) {
+  function writeState(value, failureMessage = storageMessage) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(value));
       reportStorage("");
       return true;
     } catch {
-      reportStorage(storageMessage);
+      reportStorage(failureMessage);
       return false;
     }
   }
@@ -384,7 +384,23 @@
 
   function diary() {
     const selected = state.history.find(workout => workout.id === ui.historyId);
-    if (selected) return `<div class="stack-lg">${button("← К записям", "history-back", "ghost")}${review(selected, false)}</div>`;
+    if (selected) {
+      return `<div class="stack-lg">
+        <div class="spread wrap">
+          ${button("← К записям", "history-back", "ghost")}
+          ${ui.confirmHistoryDelete ? "" : button("Удалить тренировку", "request-history-delete", "danger compact")}
+        </div>
+        ${ui.confirmHistoryDelete ? `<section class="panel stack">
+          <h2>Удалить эту тренировку?</h2>
+          <p class="muted">Запись исчезнет из дневника, прогресса и аналитики.</p>
+          <div class="row wrap">
+            ${button("Отмена", "cancel-history-delete")}
+            ${button("Удалить", "confirm-history-delete", "danger")}
+          </div>
+        </section>` : ""}
+        ${review(selected, false)}
+      </div>`;
+    }
     return `<div class="stack-lg">${head("Дневник", isMiniApp ? "Сохранённые тренировки." : "Сохранённые в прототипе тренировки.")}
       ${workoutFilters(ui.workoutFilters.diary)}
       <div data-workout-filter-results aria-live="polite">${diaryResults()}</div></div>`;
@@ -406,7 +422,7 @@
     const entry = programs[ui.programId];
     return `<div class="stack-lg">${head("Программа", "Утверждённый план тренировок.")}
       <div class="row">${Object.values(programs).map(p => button(p.title, "show-program", p.id === entry.id ? "primary grow" : "grow", `data-id="${p.id}"`)).join("")}</div>
-      <a class="button" href="training-${entry.id}-portrait.png" target="_blank" rel="noopener">Открыть общую памятку</a>
+      ${button("Открыть общую памятку", "overview", "full", `data-id="${entry.id}"`)}
       ${muscleChart(entry)}
       ${entry.blocks.map(block => `<section class="panel stack"><h2>${block.title}</h2>
         ${block.exerciseIds.map(id => {
@@ -792,6 +808,7 @@
     ui.tab = tab;
     ui.workoutView = "home";
     ui.historyId = null;
+    ui.confirmHistoryDelete = false;
     ui.error = "";
     render();
   }
@@ -835,12 +852,37 @@
     return Number.isInteger(minutes) && minutes > 0 && minutes <= 999;
   }
 
+  function showImage(title, src, alt) {
+    const image = new Image();
+    image.className = "technical-card";
+    image.alt = alt;
+    image.src = src;
+    document.querySelector("#technique-title").textContent = title;
+    document.querySelector("#technique-content").replaceChildren(image);
+    technique.showModal();
+    technique.scrollTop = 0;
+  }
+
   function showTechnique(id) {
     const media = exercises[id];
-    document.querySelector("#technique-title").textContent = media.title;
-    document.querySelector("#technique-content").innerHTML =
-      `<img class="technical-card" src="${media.detail}" alt="Подробная техника: ${safe(media.title)}">`;
-    technique.showModal();
+    showImage(media.title, media.detail, `Подробная техника упражнения «${media.title}»`);
+  }
+
+  function showOverview(id) {
+    const program = programs[id];
+    const title = `Общая памятка · ${program.title}`;
+    showImage(title, `training-${program.id}-portrait.png`, title);
+  }
+
+  function deleteSavedWorkout() {
+    if (ui.tab !== "diary" || !ui.confirmHistoryDelete) return;
+    const history = state.history.filter(workout => workout.id !== ui.historyId);
+    if (history.length === state.history.length) return;
+    if (!writeState({ ...state, history }, "Не удалось удалить тренировку. Запись сохранена.")) return;
+    state.history = history;
+    ui.historyId = null;
+    ui.confirmHistoryDelete = false;
+    render();
   }
 
   function workoutById(id) {
@@ -898,8 +940,10 @@
         selected.strength.manualSeconds = null;
         selected.updatedAt = Date.now();
       }
-    } else if (action === "history-open") ui.historyId = id;
-    else if (action === "history-back") ui.historyId = null;
+    } else if (action === "history-open" || action === "history-back") {
+      ui.historyId = action === "history-open" ? id : null;
+      ui.confirmHistoryDelete = false;
+    }
     else if (action === "show-program") ui.programId = id;
     else if (w && ui.workoutView === "live") {
       const active = model.currentSet(w);
@@ -1037,6 +1081,14 @@
     }
     else if (action === "workout-filter") selectWorkoutFilter(trigger);
     else if (action === "technique") showTechnique(id);
+    else if (action === "overview") showOverview(id);
+    else if (action === "request-history-delete" || action === "cancel-history-delete") {
+      ui.confirmHistoryDelete = action === "request-history-delete";
+      render(false);
+      const nextAction = ui.confirmHistoryDelete ? "cancel-history-delete" : "request-history-delete";
+      screen.querySelector(`[data-action="${nextAction}"]`)?.focus();
+    }
+    else if (action === "confirm-history-delete") deleteSavedWorkout();
     else handleAction(action, id);
   });
   screen.addEventListener("input", event => {
