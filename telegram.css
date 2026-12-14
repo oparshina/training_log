@@ -1,0 +1,28 @@
+:root {
+  --app-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px), var(--tg-content-safe-area-inset-top, 0px));
+  --app-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px), var(--tg-content-safe-area-inset-bottom, 0px));
+  --app-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px), var(--tg-content-safe-area-inset-left, 0px));
+  --app-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px), var(--tg-content-safe-area-inset-right, 0px));
+}
+
+.app { min-height: var(--tg-viewport-stable-height, 100dvh); }
+.masthead {
+  padding-top: max(14px, var(--app-top));
+  padding-left: max(20px, var(--app-left));
+  padding-right: max(20px, var(--app-right));
+}
+.app.is-lifting .masthead { padding-top: max(8px, var(--app-top)); }
+main {
+  padding-left: max(18px, var(--app-left));
+  padding-right: max(18px, var(--app-right));
+  padding-bottom: calc(118px + max(8px, var(--app-bottom)));
+}
+.dock {
+  padding-left: max(12px, var(--app-left));
+  padding-right: max(12px, var(--app-right));
+  padding-bottom: max(8px, var(--app-bottom));
+}
+@media (max-width: 345px) {
+  main { padding-left: max(12px, var(--app-left)); padding-right: max(12px, var(--app-right)); }
+  .dock { padding-left: max(4px, var(--app-left)); padding-right: max(4px, var(--app-right)); }
+}

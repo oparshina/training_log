@@ -1,0 +1,307 @@
+(() => {
+  const { exercises, programs } = globalThis.TrainingCatalog;
+  const stages = ["warmup", "lifting", "rating", "cooldown", "review"];
+  const freeStages = ["lifting", "rating", "review"];
+  const numericLoads = ["machine_extra", "machine_stack", "per_dumbbell", "total"];
+  const emptyStage = () => ({ status: "skipped", durationMinutes: 0, note: "" });
+  const id = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const clone = value => JSON.parse(JSON.stringify(value));
+
+  function initialState() {
+    return { schemaVersion: 1, draft: null, history: [], settings: { lastExportAt: null } };
+  }
+
+  function localDay(timestamp) {
+    const date = new Date(timestamp);
+    const pad = number => String(number).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function calendarRange(period, now) {
+    const today = new Date(now);
+    const year = today.getFullYear();
+    const month = today.getMonth();
+    if (period === "week") {
+      const monday = today.getDate() - (today.getDay() + 6) % 7;
+      return [localDay(new Date(year, month, monday)), localDay(new Date(year, month, monday + 7))];
+    }
+    if (period === "month") {
+      return [localDay(new Date(year, month, 1)), localDay(new Date(year, month + 1, 1))];
+    }
+    if (period === "year") {
+      return [localDay(new Date(year, 0, 1)), localDay(new Date(year + 1, 0, 1))];
+    }
+    return null;
+  }
+
+  function filterWorkouts(history, { period, program }, now = Date.now()) {
+    const range = calendarRange(period, now);
+    return history.filter(workout =>
+      (program === "all" || workout.programId === program) &&
+      (!range || (workout.date >= range[0] && workout.date < range[1])));
+  }
+
+  function analyticsTotals(history, filters, now = Date.now()) {
+    const workouts = filterWorkouts(history, filters, now);
+    const timeByPhase = { warmup: 0, strength: 0, cooldown: 0, stretch: 0 };
+    const phases = Object.keys(timeByPhase);
+    for (const workout of workouts) {
+      const time = summary(workout);
+      for (const phase of phases) timeByPhase[phase] += time[phase];
+    }
+    const seconds = Object.values(timeByPhase).reduce((total, value) => total + value, 0);
+    return { count: workouts.length, seconds, timeByPhase };
+  }
+
+  function previousResults(history, exerciseId) {
+    for (const workout of history.slice().reverse()) {
+      const entries = recordedWorkSets(workout, exerciseId)
+        .sort((a, b) => a.sequence - b.sequence);
+      if (entries.length) return entries.map(row => row.result);
+    }
+    return [];
+  }
+
+  function recordedWorkSets(workout, exerciseId) {
+    return workout.sets.filter(row => row.exerciseId === exerciseId && row.kind === "work" &&
+      row.status === "completed" && row.result);
+  }
+
+  function exerciseProgress(workout, exerciseId) {
+    const sets = recordedWorkSets(workout, exerciseId);
+    if (!sets.length) return null;
+
+    const { unilateral } = workout.items[exerciseId];
+    const average = key => {
+      const values = sets.map(({ result }) => result[key]).filter(Number.isFinite);
+      return values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
+    };
+    return {
+      setCount: sets.length, kg: average("kg"), unilateral,
+      reps: unilateral ? null : average("reps"),
+      left: unilateral ? average("left") : null,
+      right: unilateral ? average("right") : null
+    };
+  }
+
+  function makeSet(workout, blockId, exerciseId, round, kind = "work") {
+    const item = workout.items[exerciseId];
+    const sameKind = workout.sets.filter(row => row.exerciseId === exerciseId && row.kind === kind);
+    const prior = kind === "work" ? item.previous[sameKind.length] ?? item.previous.at(-1) : null;
+    return {
+      id: id(), blockId, exerciseId, round, kind, status: "pending", sequence: null,
+      fields: prior ? clone(prior) : {
+        kg: numericLoads.includes(item.load.kind) ? item.load.minKg : null,
+        reps: item.unilateral ? null : item.reps.min,
+        left: item.unilateral ? item.reps.min : null,
+        right: item.unilateral ? item.reps.min : null
+      },
+      result: null
+    };
+  }
+
+  function newWorkout(programId, history, now = Date.now()) {
+    const planned = programs[programId] ?? {
+      id: "free", revision: 1, title: "Свободная тренировка", blocks: []
+    };
+    const plan = clone(planned);
+    const items = Object.fromEntries(plan.blocks.flatMap(block => block.exerciseIds.map(exerciseId => {
+      const { id, title, reps, load, unilateral } = exercises[exerciseId];
+      return [id, { exerciseId: id, title, reps: clone(reps), load: clone(load), unilateral,
+        plannedSets: 3, previous: previousResults(history, id) }];
+    })));
+    const workout = {
+      id: id(), date: localDay(now), createdAt: now, updatedAt: now, completedAt: null,
+      stage: plan.id === "free" ? "lifting" : "warmup",
+      programId: plan.id, programRevision: plan.revision, title: plan.title,
+      blocks: plan.blocks.map(block => ({ ...block, rounds: block.mode === "triset" ? 3 : null })),
+      items, sets: [], currentId: null, rest: null,
+      warmup: { status: "rowing", activity: "Гребля", durationMinutes: 5, note: "" },
+      strength: { intervals: [], manualSeconds: null },
+      assessmentDraft: { difficulty: 3, wellbeing: 3, note: "" },
+      assessment: null, cooldown: emptyStage(), stretch: emptyStage()
+    };
+    for (const block of workout.blocks) {
+      for (const exerciseId of block.exerciseIds) {
+        const rounds = block.rounds ?? workout.items[exerciseId].plannedSets;
+        for (let n = 1; n <= rounds; n++) {
+          workout.sets.push(makeSet(workout, block.id, exerciseId, block.rounds ? n : null));
+        }
+      }
+    }
+    if (plan.id === "free") {
+      workout.warmup = { ...emptyStage(), activity: "" };
+      startStrength(workout, now);
+    }
+    return restoreDraft(workout, now);
+  }
+
+  function stagesFor(workout) {
+    return workout.freeLog ? freeStages : stages;
+  }
+
+  function restoreDraft(workout, now = Date.now()) {
+    workout.assessmentDraft.difficulty ??= 3;
+    workout.assessmentDraft.wellbeing ??= 3;
+    workout.cooldown.status ??= "skipped";
+    workout.stretch.status ??= "skipped";
+    if (workout.programId === "free") {
+      workout.freeLog ??= { entries: [], draftNote: "" };
+      if (workout.stage === "warmup") {
+        workout.warmup = { ...emptyStage(), activity: "" };
+        workout.stage = "lifting";
+        if (!workout.strength.intervals.length) startStrength(workout, now);
+      }
+      if (workout.stage === "cooldown" || workout.stage === "stretch") workout.stage = "review";
+    } else if (workout.stage === "stretch") {
+      workout.stage = "cooldown";
+    }
+    return workout;
+  }
+
+  function recordFreeExercise(workout) {
+    const log = workout.freeLog;
+    log.entries.push({ id: id(), note: log.draftNote.trim() });
+    log.draftNote = "";
+  }
+
+  function freeExerciseNotes(workout) {
+    if (!workout.freeLog) return [];
+
+    const notes = workout.freeLog.entries.map(entry => entry.note);
+    const pending = workout.freeLog.draftNote.trim();
+    if (pending) notes.push(pending);
+    return notes;
+  }
+
+  function orderedSets(workout) {
+    return workout.blocks.flatMap(block => {
+      const byExercise = exerciseId => workout.sets.filter(row => row.blockId === block.id && row.exerciseId === exerciseId);
+      if (block.mode === "straight") {
+        return block.exerciseIds.flatMap(exerciseId => {
+          const slots = byExercise(exerciseId);
+          return [...slots.filter(row => row.kind === "warmup"), ...slots.filter(row => row.kind === "work")];
+        });
+      }
+      const items = block.exerciseIds.flatMap(byExercise);
+      return items.sort((a, b) =>
+        a.round - b.round || block.exerciseIds.indexOf(a.exerciseId) - block.exerciseIds.indexOf(b.exerciseId));
+    });
+  }
+
+  function currentSet(workout) {
+    const rows = orderedSets(workout);
+    return rows.find(row => row.id === workout.currentId && (row.status !== "pending" || isPending(workout, row)))
+      ?? rows.find(row => isPending(workout, row)) ?? rows.find(row => row.status !== "pending") ?? null;
+  }
+
+  function canLogWarmup(workout, exerciseId) {
+    return !workout.sets.some(row => row.exerciseId === exerciseId && row.kind === "work" && row.status === "completed");
+  }
+
+  function isPending(workout, row) {
+    return row.status === "pending" && (row.kind !== "warmup" || canLogWarmup(workout, row.exerciseId));
+  }
+
+  function recordSet(workout, row) {
+    if (row.kind === "warmup" && !canLogWarmup(workout, row.exerciseId)) {
+      return "Разминочный подход можно записать до первого рабочего подхода этого упражнения.";
+    }
+    const item = workout.items[row.exerciseId];
+    const { kg, reps, left, right } = row.fields;
+    const validReps = value => Number.isInteger(value) && value >= 1 && value <= 999;
+    const validSide = value => Number.isInteger(value) && value >= 0 && value <= 999;
+    if (numericLoads.includes(item.load.kind) && !(Number.isFinite(kg) && kg >= 0 && kg <= 1000)) {
+      return "Введи вес от 0 до 1000 кг.";
+    }
+    if (item.unilateral ? !validSide(left) || !validSide(right) || left + right === 0 : !validReps(reps)) {
+      return item.unilateral ? "Укажи повторы для обеих сторон, хотя бы одно повторение суммарно." : "Укажи число повторений от 1 до 999.";
+    }
+    row.result = clone(row.fields);
+    row.status = "completed";
+    row.sequence ??= nextSequence(workout);
+    return "";
+  }
+
+  function nextSequence(workout) {
+    return 1 + Math.max(0, ...workout.sets.map(row => row.sequence ?? 0));
+  }
+
+  function recordSkip(workout, exerciseId) {
+    let sequence = nextSequence(workout);
+    for (const slot of orderedSets(workout)) {
+      if (slot.exerciseId !== exerciseId || slot.status !== "pending") continue;
+      slot.status = "skipped";
+      slot.sequence = sequence++;
+    }
+  }
+
+  function nextPending(workout, current = null) {
+    const all = orderedSets(workout);
+    const from = current ? all.indexOf(current) + 1 : 0;
+    return all.slice(from).find(row => isPending(workout, row))
+      ?? all.slice(0, from).find(row => row !== current && isPending(workout, row)) ?? null;
+  }
+
+  function changeRounds(workout, block, count) {
+    const minimum = Math.max(1, ...workout.sets
+      .filter(row => row.blockId === block.id && row.status !== "pending").map(row => row.round));
+    if (count < minimum || count > 6) return minimum;
+    if (count > block.rounds) {
+      for (let n = block.rounds + 1; n <= count; n++) {
+        for (const exerciseId of block.exerciseIds) {
+          const row = makeSet(workout, block.id, exerciseId, n);
+          if (workout.sets.some(set => set.exerciseId === exerciseId && set.status === "skipped")
+            && !workout.sets.some(set => set.exerciseId === exerciseId && set.status === "pending")) {
+            row.status = "skipped";
+            row.sequence = nextSequence(workout);
+          }
+          workout.sets.push(row);
+        }
+      }
+    } else {
+      workout.sets = workout.sets.filter(row => row.blockId !== block.id || row.round <= count);
+    }
+    block.rounds = count;
+    return null;
+  }
+
+  function isTiming(workout) {
+    return workout.strength.intervals.at(-1)?.finishedAt === null;
+  }
+
+  function startStrength(workout, now = Date.now()) {
+    if (!isTiming(workout)) workout.strength.intervals.push({ startedAt: now, finishedAt: null });
+  }
+
+  function stopStrength(workout, now = Date.now()) {
+    const interval = workout.strength.intervals.at(-1);
+    if (isTiming(workout)) interval.finishedAt = Math.max(now, interval.startedAt);
+  }
+
+  function strengthSeconds(workout, now = Date.now()) {
+    const measured = workout.strength.intervals.reduce((seconds, interval) => seconds +
+      Math.max(0, Math.floor(((interval.finishedAt ?? now) - interval.startedAt) / 1000)), 0);
+    return workout.strength.manualSeconds ?? measured;
+  }
+
+  function summary(workout) {
+    const strength = strengthSeconds(workout);
+    const warmup = workout.warmup.status === "skipped" ? 0 : (workout.warmup.durationMinutes ?? 0) * 60;
+    const cooldown = workout.cooldown.status === "done" ? (workout.cooldown.durationMinutes ?? 0) * 60 : 0;
+    const stretch = workout.stretch.status === "done" ? (workout.stretch.durationMinutes ?? 0) * 60 : 0;
+    const workSets = workout.sets.filter(row => row.status === "completed" && row.kind === "work");
+    return {
+      warmup, strength, cooldown, stretch, total: warmup + strength + cooldown + stretch,
+      sets: workSets.length,
+      exercises: new Set(workSets.map(row => row.exerciseId)).size + freeExerciseNotes(workout).length
+    };
+  }
+
+  globalThis.WorkoutModel = {
+    stagesFor, restoreDraft, recordFreeExercise, freeExerciseNotes, exerciseProgress, filterWorkouts, analyticsTotals,
+    numericLoads, initialState, clone, newWorkout,
+    makeSet, orderedSets, currentSet, canLogWarmup, isPending,
+    recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary
+  };
+})();

@@ -1,0 +1,964 @@
+(() => {
+  const { exercises, programs, loadLabels, muscleGroups } = globalThis.TrainingCatalog;
+  const model = globalThis.WorkoutModel;
+  const screen = document.querySelector("#screen");
+  const dock = document.querySelector("#dock");
+  const warning = document.querySelector("#storage-warning");
+  const technique = document.querySelector("#technique");
+  const isMiniApp = document.documentElement.dataset.build === "mini-app";
+  const storageKey = isMiniApp ? "training-journal-mini-app-v1" : "training-journal-ux-prototype-v1";
+  const storageMessage = "Браузер ограничил локальное сохранение. Черновик доступен до закрытия страницы.";
+  const tabs = [
+    ["workout", "Тренировка", "▣"], ["diary", "Дневник", "▤"],
+    ["progress", "Прогресс", "↗"], ["analytics", "Аналитика", "◔"], ["program", "Программа", "☷"]
+  ];
+  const stageNames = {
+    warmup: "Разминка", lifting: "Силовая часть", rating: "Оценки",
+    cooldown: "Заминка и растяжка", review: "Итог"
+  };
+  const ratings = {
+    difficulty: ["Очень легко", "Легко", "Умеренно", "Тяжело", "Очень тяжело"],
+    wellbeing: ["Плохое", "Не очень хорошее", "Нормальное", "Хорошее", "Отличное"]
+  };
+
+  function reportStorage(message) {
+    warning.textContent = message;
+    warning.hidden = !message;
+  }
+
+  function readState() {
+    try {
+      const found = localStorage.getItem(storageKey);
+      if (!found) return model.initialState();
+      const state = JSON.parse(found);
+      if (state.schemaVersion === 1 && Array.isArray(state.history)) {
+        if (state.draft) model.restoreDraft(state.draft);
+        return state;
+      }
+      reportStorage("Формат сохранённого черновика не поддерживается этой версией.");
+    } catch {
+      reportStorage(storageMessage);
+    }
+    return model.initialState();
+  }
+
+  const state = readState();
+  const defaultWorkoutFilters = { period: "week", program: "all" };
+  const ui = { tab: "workout", workoutView: state.draft ? "live" : "home", error: "",
+    historyId: null, progressId: "a01-hip-thrust", programId: "a",
+    workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
+
+  function persist() {
+    if (state.draft) state.draft.updatedAt = Date.now();
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+      reportStorage("");
+    } catch {
+      reportStorage(storageMessage);
+    }
+  }
+
+  const safe = value => String(value ?? "").replace(/[&<>"']/g, char =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  const numberText = value => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(value);
+  const sheetDate = value => value ? value.split("-").reverse().join(".") : "—";
+  const duration = seconds => `${Math.floor(seconds / 60)} мин${seconds % 60 ? ` ${seconds % 60} с` : ""}`;
+  const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+  function button(label, action, style = "", extra = "") {
+    return `<button type="button" class="button ${style}" data-action="${action}" ${extra}>${label}</button>`;
+  }
+
+  function head(title, subtitle = "") {
+    return `<div class="pagehead"><h1>${title}</h1>${subtitle ? `<p class="muted">${subtitle}</p>` : ""}</div>`;
+  }
+
+  function art(item, boxWidth, boxHeight) {
+    const [x, y, w, h] = item.crop;
+    const scale = Math.min(boxWidth / w, boxHeight / h);
+    return `<div class="art"><div class="art-window" data-art="${item.id}"
+      style="width:${w * scale}px;height:${h * scale}px;--trim:${(item.id === "a03-reverse-lunge" ? 7 : 11) * scale}px">
+      <img src="${item.art}" alt="" style="width:${item.width * scale}px;left:${-x * scale}px;top:${-y * scale}px">
+      </div></div>`;
+  }
+
+  function choice(path, value, label, active) {
+    return `<label class="choice"><input type="radio" name="${path}" data-path="${path}" value="${value}" ${active === value ? "checked" : ""}>${label}</label>`;
+  }
+
+  function field(path, label, value, options = {}) {
+    const opts = options.type ?? "text";
+    return `<label class="field">${label}<input type="${opts}" data-path="${path}" value="${safe(value)}"
+      ${opts === "number" ? `min="${options.min ?? 0}" max="${options.max ?? 999}" step="${options.step ?? 1}" inputmode="${options.step ? "decimal" : "numeric"}"` : ""}
+      ${opts === "text" ? 'maxlength="80"' : ""}></label>`;
+  }
+
+  function note(path, value, label = "Комментарий · необязательно") {
+    return `<label class="field">${label}<textarea data-path="${path}" maxlength="500" rows="2">${safe(value)}</textarea></label>`;
+  }
+
+  function errorBox() {
+    return ui.error ? `<p class="notice" role="alert">${safe(ui.error)}</p>` : "";
+  }
+
+  function home() {
+    const choices = Object.values(programs).map(program => {
+      const item = exercises[program.blocks[0].exerciseIds[0]];
+      return `<button type="button" class="program-card ${program.id}" data-action="start" data-id="${program.id}">
+        <span><strong>${program.title}</strong><small>${program.focus}</small><small>8 упражнений · силовой блок и 2 трисета</small></span>
+        ${art(item, 112, 82)}</button>`;
+    }).join("");
+    const draft = state.draft;
+    const resume = draft ? `<section class="panel stack">
+      <div class="spread"><h2>Продолжить</h2><span class="pill">Черновик</span></div>
+      <p class="muted">${safe(draft.title)} · ${stageNames[draft.stage]}</p>
+      <div class="row wrap">
+        ${button("Открыть тренировку", "resume", "primary grow")}
+        ${button("Удалить", "delete-draft", "danger", 'aria-label="Удалить черновик"')}
+      </div>
+      </section>` : "";
+    return `<div class="stack-lg">${head("Тренировка", "Выбери программу и запиши подходы по ходу занятия.")}
+      ${resume}<section class="stack"><h2 class="section-title">Выбор программы</h2>${choices}
+      ${button("Свободная тренировка", "start", "full", 'data-id="free"')}</section></div>`;
+  }
+
+  function freeExercise(w) {
+    return `${head(`Упражнение ${w.freeLog.entries.length + 1}`)}
+      ${note("freeLog.draftNote", w.freeLog.draftNote, "Комментарий")}`;
+  }
+
+  function blockedWorkout() {
+    return head("Сначала закончи начатую тренировку",
+      "На главном экране можно открыть черновик или удалить его.");
+  }
+
+  function warmup(w) {
+    const form = w.warmup;
+    return `${head("Разминка", "Разминочные силовые подходы записываются отдельно.")}
+      <fieldset class="stack"><legend>Вид разминки</legend>
+        ${choice("warmup.status", "rowing", "Гребля · 5 минут", form.status)}
+        ${choice("warmup.status", "custom", "Другая разминка", form.status)}
+        ${choice("warmup.status", "skipped", "Пропустить разминку", form.status)}
+      </fieldset>
+      ${form.status === "custom" ? `<div class="panel stack">
+        ${field("warmup.activity", "Вид активности", form.activity)}
+        ${field("warmup.durationMinutes", "Продолжительность, мин", form.durationMinutes, { type: "number", min: 1 })}
+        ${note("warmup.note", form.note)}
+      </div>` : ""}`;
+  }
+
+  function previousText(item, isCircuit, round) {
+    if (!item.previous.length) return "Прошлая тренировка · данных пока нет";
+    const prior = (isCircuit ? item.previous[round - 1] : null) ?? item.previous.at(-1);
+    const repeats = item.unilateral ? `Л ${prior.left} / П ${prior.right}` : `${prior.reps} повт.`;
+    const load = prior.kg === null ? "" : ` · ${numberText(prior.kg)} кг${item.load.kind === "per_dumbbell" ? " на гантель" : ""}`;
+    return `Прошлая тренировка · ${repeats}${load}`;
+  }
+
+  function initialLoadText(item) {
+    const load = item.load;
+    if (load.minKg === null) return loadLabels[load.kind];
+    const range = load.minKg === load.maxKg ? numberText(load.minKg) : `${numberText(load.minKg)}–${numberText(load.maxKg)}`;
+    const prefix = load.implementsCount > 1 ? `${load.implementsCount} × ` : "";
+    return `${prefix}${range} кг`;
+  }
+
+  function setRow(w, item, row, index, isCircuit, activeId) {
+    const path = `sets.${w.sets.indexOf(row)}.fields`;
+    const worked = row.status === "completed";
+    const skipped = row.status === "skipped";
+    const warmup = row.kind === "warmup";
+    const locked = warmup && !model.canLogWarmup(w, row.exerciseId);
+    const label = warmup ? "Разминочный подход" : isCircuit ? `Круг ${row.round}` : `Подход ${index}`;
+    const selectable = !isCircuit && !skipped && !locked;
+    const active = selectable && row.id === activeId;
+    const mark = worked || skipped ? `<span class="pill ${skipped ? "pink" : ""}">${worked ? "Записан" : "Пропущен"}</span>` : "";
+    const remove = button("Убрать", "remove-set", "compact",
+      `data-id="${row.id}" aria-label="Убрать: ${label}"`);
+    const rowTitle = selectable ? `<button type="button" class="set-select"
+      data-action="select-set" data-id="${row.id}" aria-pressed="${active}">${label}</button>` : label;
+    const repeatFields = item.unilateral
+      ? field(`${path}.left`, "Левая · повторы", row.fields.left, { type: "number" })
+        + field(`${path}.right`, "Правая · повторы", row.fields.right, { type: "number" })
+      : field(`${path}.reps`, "Повторы", row.fields.reps, { type: "number", min: 1 });
+    const weightField = model.numericLoads.includes(item.load.kind)
+      ? field(`${path}.kg`, loadLabels[item.load.kind], row.fields.kg, { type: "number", step: .25, max: 1000 }) : "";
+    const warmupResult = worked && locked ? `<p class="muted">${setResultText(item, row.result)}</p>` : "";
+    return `<div class="set-row ${worked ? "done" : ""} ${active ? "current" : ""}" data-set-row="${row.id}">
+      <div class="spread set-heading"><h3>${rowTitle}</h3><div class="row set-controls">${mark}${!isCircuit || warmup ? remove : ""}</div></div>
+      ${locked ? warmupResult : skipped ? "" : `<div class="field-group">${weightField}${repeatFields}</div>
+        ${isCircuit && warmup ? `<div class="row-actions">
+          ${button(worked ? "Сохранить правку" : "Записать", "record-set", "soft grow", `data-id="${row.id}"`)}
+        </div>` : ""}`}
+    </div>`;
+  }
+
+  function timerPanel(w) {
+    const active = model.isTiming(w);
+    return `<div class="timerline spread"><span class="muted">Силовая часть${active ? "" : " · таймер остановлен"}</span>
+      <output id="strength-clock" aria-label="Продолжительность силовой части">${clock(model.strengthSeconds(w))}</output></div>`;
+  }
+
+  function lifting(w) {
+    const row = model.currentSet(w);
+    const rows = model.orderedSets(w);
+    const pending = rows.filter(set => set.kind === "work" && set.status === "pending").length;
+    if (!row) return `${head("Силовая часть", "Подходов пока нет.")}${timerPanel(w)}`;
+    if (w.rest) {
+      return `${timerPanel(w)}${head("Отдых между кругами", `Круг ${w.rest.afterRound} завершён`)}
+        <div class="panel stack"><p>Ориентир · 90–120 с</p>
+        <output id="rest-clock" aria-label="Время отдыха">${clock(Math.floor((Date.now() - w.rest.startedAt) / 1000))}</output>
+        ${row ? `<p class="muted">Дальше · ${safe(w.items[row.exerciseId].title)}</p>` : ""}</div>`;
+    }
+    if (w.showExerciseList) return exercisePicker(w);
+    if (!pending && !w.currentId) {
+      return `${timerPanel(w)}${head("Силовая часть завершена", "Перед оценками можно вернуться к любому упражнению.")}
+        ${button("Посмотреть упражнения", "picker", "full")}`;
+    }
+    const item = w.items[row.exerciseId];
+    const media = exercises[row.exerciseId];
+    const block = w.blocks.find(candidate => candidate.id === row.blockId);
+    const isCircuit = block.mode === "triset";
+    const index = w.blocks.flatMap(group => group.exerciseIds).indexOf(row.exerciseId) + 1;
+    const count = Object.keys(w.items).length;
+    const next = model.nextPending(w, row);
+    const canWarmup = model.canLogWarmup(w, row.exerciseId);
+    const addWarmup = canWarmup ? button("+ Разминочный", "add-warmup", "compact") : "";
+    const selected = rows.filter(set => set.exerciseId === row.exerciseId &&
+      (canWarmup || set.kind !== "warmup" || set.status !== "pending") &&
+      (!isCircuit || set.kind === "warmup" || set.id === row.id));
+    const working = selected.filter(set => set.kind === "work");
+    const previous = previousText(item, isCircuit, row.round);
+    return `${timerPanel(w)}<section class="panel exercise-hero">
+      <div class="spread"><span class="pill ${w.programId === "b" ? "b" : ""}">${block.title}</span><span class="stepmeta">${index} из ${count} упражнений</span></div>
+      <h1>${safe(item.title)}</h1>
+      <div class="row wrap"><span class="pill pink">${isCircuit ? `Круг ${row.round} из ${block.rounds}` : `${item.plannedSets} подхода`}</span>
+        <span class="stepmeta">${item.reps.min}–${item.reps.max} повт.${item.unilateral ? " на ногу" : ""} · ${initialLoadText(item)}</span></div>
+      <button type="button" class="button full" data-action="technique" data-id="${media.id}" aria-label="Открыть технику: ${safe(item.title)}">
+        ${art(media, 184, 61)}<span>Техника</span>
+      </button>
+      <p class="cue">${media.cue}</p>
+      <p class="muted">${previous}</p>
+    </section>
+    <section class="panel stack">
+      <div class="spread wrap"><h2>${isCircuit ? "Текущий подход" : "Подходы"}</h2>
+        ${isCircuit ? button("Круги", "round-settings", "compact")
+          : `<div class="row">${addWarmup}${button("+ Подход", "add-set", "compact")}</div>`}
+      </div>
+      ${ui.roundSettings && isCircuit ? `<div class="row wrap">
+        ${button("− Круг", "round-less", "compact")}${button("+ Круг", "round-more", "compact")}</div>` : ""}
+      ${selected.map(set => setRow(w, item, set, working.indexOf(set) + 1, isCircuit, row.id)).join("")}
+      ${isCircuit && next ? `<p class="muted">Следом · ${safe(w.items[next.exerciseId].title)}${next.round ? ` · круг ${next.round}` : ""}</p>` : ""}
+      <div class="row wrap">${isCircuit ? addWarmup : ""}
+      ${button("К списку", "picker", "compact")}${button("Пропустить", "skip-exercise", "compact")}</div>
+      ${!model.isTiming(w) && w.strength.intervals.length ? button("Возобновить таймер", "resume-timer", "compact") : ""}
+    </section>`;
+  }
+
+  function exercisePicker(w) {
+    return `${head("Упражнения", "Можно открыть другое упражнение или изменить порядок в блоке.")}
+      ${w.blocks.map(block => `<section class="panel stack"><h2>${block.title}</h2>
+        ${block.exerciseIds.map((id, i) => `<div class="exercise-link">
+          ${button(safe(w.items[id].title), "pick-exercise", "compact grow", `data-id="${id}"`)}
+          <button type="button" class="icon-button" data-action="move-up" data-id="${id}" aria-label="Выше: ${safe(w.items[id].title)}" ${i === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="icon-button" data-action="move-down" data-id="${id}" aria-label="Ниже: ${safe(w.items[id].title)}" ${i === block.exerciseIds.length - 1 ? "disabled" : ""}>↓</button>
+        </div>`).join("")}
+      </section>`).join("")}`;
+  }
+
+  function rating(w) {
+    const form = w.assessmentDraft;
+    return `${head("Оценка тренировки", "Подтверди обе оценки, чтобы они попали в итог.")}
+      ${Object.entries(ratings).map(([fieldName, values]) => `<fieldset class="stack"><legend>${fieldName === "difficulty" ? "Сложность" : "Самочувствие"}</legend>
+      ${values.map((text, i) => choice(`assessmentDraft.${fieldName}`, String(i + 1), `${i + 1} · ${text}`, String(form[fieldName]))).join("")}</fieldset>`).join("")}
+      ${note("assessmentDraft.note", form.note, "Комментарий о тренировке")}`;
+  }
+
+  function recovery(w) {
+    const phases = [["cooldown", "Заминка"], ["stretch", "Растяжка"]];
+    return `${head("Заминка и растяжка")}${phases.map(([phase, label]) => {
+      const data = w[phase];
+      return `<section class="panel"><fieldset class="stack"><legend>${label}</legend>
+        <div class="recovery-choices">
+          ${choice(`${phase}.status`, "done", "Да", data.status)}
+          ${choice(`${phase}.status`, "skipped", "Нет", data.status)}
+        </div>
+        ${data.status === "done" ? field(`${phase}.durationMinutes`, "Продолжительность, мин", data.durationMinutes, { type: "number", min: 1 }) : ""}
+        ${note(`${phase}.note`, data.note)}</fieldset></section>`;
+    }).join("")}`;
+  }
+
+  function strengthTimeForm(w) {
+    const seconds = model.strengthSeconds(w);
+    return `<details class="panel">
+      <summary>Исправить время силовой части</summary>
+      <form class="stack time-form" data-strength-time="${safe(w.id)}">
+        <div class="field-group">
+          <label class="field">Минуты<input type="number" name="minutes" min="0" max="1440"
+            inputmode="numeric" required value="${Math.floor(seconds / 60)}"></label>
+          <label class="field">Секунды<input type="number" name="seconds" min="0" max="59"
+            inputmode="numeric" required value="${seconds % 60}"></label>
+        </div>
+        <p class="notice" role="alert" hidden></p>
+        <div class="row wrap">
+          <button type="submit" class="button soft grow">Применить</button>
+          ${w.strength.manualSeconds === null ? "" : button("Вернуть время таймера", "reset-strength-time", "compact", `data-id="${safe(w.id)}"`)}
+        </div>
+      </form>
+    </details>`;
+  }
+
+  function updateStrengthTime(w, form) {
+    const mins = form.elements.minutes.valueAsNumber;
+    const secs = form.elements.seconds.valueAsNumber;
+    const total = mins * 60 + secs;
+    if (!form.checkValidity() || !Number.isInteger(total) || total > 86400) {
+      const error = form.querySelector("[role=alert]");
+      error.hidden = false;
+      error.textContent = "Укажи время до 1440 минут. Секунды — от 0 до 59.";
+      form.reportValidity();
+      return false;
+    }
+    if (total !== model.strengthSeconds(w)) {
+      w.strength.manualSeconds = total;
+      w.updatedAt = Date.now();
+    }
+    return true;
+  }
+
+  function review(w, editable) {
+    const sum = model.summary(w);
+    const free = w.freeLog;
+    const freeNotes = model.freeExerciseNotes(w);
+    const notes = [
+      ["Разминка", w.warmup.note], ["Оценка", w.assessment?.note],
+      ["Заминка", w.cooldown.note], ["Растяжка", w.stretch.note]
+    ].filter(([, value]) => value);
+    return `${head(editable ? "Итог тренировки" : safe(w.title), `${safe(w.title)} · ${sheetDate(w.date)}`)}
+      <section class="panel stack">
+        <dl class="summary">
+          ${!free || sum.warmup ? `<div><dt>Разминка</dt><dd>${duration(sum.warmup)}</dd></div>` : ""}
+          <div><dt>Силовая часть</dt><dd>${duration(sum.strength)}</dd></div>
+          ${!free || sum.cooldown ? `<div><dt>Заминка</dt><dd>${duration(sum.cooldown)}</dd></div>` : ""}
+          ${!free || sum.stretch ? `<div><dt>Растяжка</dt><dd>${duration(sum.stretch)}</dd></div>` : ""}
+          <div class="total"><dt>Всего</dt><dd>${duration(sum.total)}</dd></div>
+          ${free && !sum.sets ? `<div><dt>Записано упражнений</dt><dd>${sum.exercises}</dd></div>`
+            : `<div><dt>Упражнения / рабочие подходы</dt><dd>${sum.exercises} / ${sum.sets}</dd></div>`}
+          <div><dt>Сложность</dt><dd>${w.assessment?.difficulty ?? "—"}</dd></div>
+          <div><dt>Самочувствие</dt><dd>${w.assessment?.wellbeing ?? "—"}</dd></div>
+        </dl>
+        ${notes.map(([label, value]) => `<div><h3>${label}</h3><p class="muted long-text">${safe(value)}</p></div>`).join("")}
+      </section>
+      ${freeNotes.length ? `<section class="panel stack"><h2>Записанные упражнения</h2>
+        ${freeNotes.map((note, i) => `<div><h3>Упражнение ${i + 1}</h3>
+          <p class="muted long-text">${safe(note || "Без комментария")}</p></div>`).join("")}</section>` : ""}
+      ${strengthTimeForm(w)}
+      ${editable ? `<section class="panel stack"><h2>Исправить данные</h2>
+      <div class="row wrap">${model.stagesFor(w).slice(0, -1).map(stage => button(stageNames[stage], "edit-stage", "compact", `data-id="${stage}"`)).join("")}</div></section>`
+        : records(w)}`;
+  }
+
+  function setResultText(item, result) {
+    const reps = item.unilateral ? `Л ${result.left} / П ${result.right}` : `${result.reps} повт.`;
+    const load = result.kg === null ? "" : ` · ${numberText(result.kg)} кг${item.load.kind === "per_dumbbell" ? " на гантель" : ""}`;
+    return reps + load;
+  }
+
+  function records(w) {
+    const rows = w.sets.filter(row => row.status === "completed").sort((a, b) => a.sequence - b.sequence);
+    if (!rows.length) return "";
+    return `<section class="panel stack"><h2>Записанные подходы</h2>
+      ${rows.map(row => {
+        const item = w.items[row.exerciseId];
+        return `<div><h3>${safe(item.title)}</h3><p class="muted">${row.kind === "warmup" ? "Разминочный · " : ""}${row.round ? `Круг ${row.round} · ` : ""}${setResultText(item, row.result)}</p></div>`;
+      }).join("")}</section>`;
+  }
+
+  function diary() {
+    const selected = state.history.find(workout => workout.id === ui.historyId);
+    if (selected) return `<div class="stack-lg">${button("← К записям", "history-back", "ghost")}${review(selected, false)}</div>`;
+    return `<div class="stack-lg">${head("Дневник", isMiniApp ? "Сохранённые тренировки." : "Сохранённые в прототипе тренировки.")}
+      ${workoutFilters(ui.workoutFilters.diary)}
+      <div data-workout-filter-results aria-live="polite">${diaryResults()}</div></div>`;
+  }
+
+  function diaryResults() {
+    const workouts = model.filterWorkouts(state.history, ui.workoutFilters.diary);
+    if (!workouts.length) {
+      const message = state.history.length ? "По выбранным фильтрам тренировок нет."
+        : "Здесь появится итог после сохранения первой тренировки.";
+      return `<p class="panel muted">${message}</p>`;
+    }
+    return `<section class="stack">${workouts.reverse().map(w =>
+      button(`<span>${safe(w.title)}<br><small>${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>`,
+        "history-open", "full", `data-id="${w.id}"`)).join("")}</section>`;
+  }
+
+  function program() {
+    const entry = programs[ui.programId];
+    return `<div class="stack-lg">${head("Программа", "Утверждённый план тренировок.")}
+      <div class="row">${Object.values(programs).map(p => button(p.title, "show-program", p.id === entry.id ? "primary grow" : "grow", `data-id="${p.id}"`)).join("")}</div>
+      <a class="button" href="training-${entry.id}-portrait.png" target="_blank" rel="noopener">Открыть общую памятку</a>
+      ${muscleChart(entry)}
+      ${entry.blocks.map(block => `<section class="panel stack"><h2>${block.title}</h2>
+        ${block.exerciseIds.map(id => {
+          const item = exercises[id];
+          return `<button type="button" class="button" data-action="technique" data-id="${id}">
+            <span>${item.title}<br><small>3 × ${item.reps.min}–${item.reps.max}${item.unilateral ? " на ногу" : ""}</small></span>
+          </button>`;
+        }).join("")}</section>`).join("")}</div>`;
+  }
+
+  function muscleChart(program) {
+    const counts = new Map();
+    for (const id of program.blocks.flatMap(block => block.exerciseIds)) {
+      for (const group of exercises[id].muscles) counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+    const groups = [...counts].sort((a, b) => b[1] - a[1]);
+    const max = groups[0]?.[1] ?? 1;
+    return `<figure class="panel stack">
+      <figcaption class="pagehead"><h2>Группы мышц</h2>
+        <p class="muted">Число упражнений на каждую группу</p></figcaption>
+      <ul class="muscle-chart">${groups.map(([group, count]) => `<li>
+        <div class="spread"><span>${muscleGroups[group]}</span><strong>${count}</strong></div>
+        <div class="muscle-chart-track" aria-hidden="true"><span style="width:${100 * count / max}%"></span></div>
+      </li>`).join("")}</ul>
+    </figure>`;
+  }
+
+  function progress() {
+    const rows = state.history.flatMap(w => {
+      const stats = model.exerciseProgress(w, ui.progressId);
+      return stats ? [{ w, stats }] : [];
+    });
+    const metric = value => value === null ? "—" : numberText(value);
+    const item = exercises[ui.progressId];
+    const weightHint = item.load.kind === "per_dumbbell" ? " Вес одной гантели в кг." : "";
+    return `<div class="stack-lg">${head("Прогресс", `Средние значения по рабочим подходам.${weightHint}`)}
+      <label class="field">Упражнение<select id="progress-exercise">${Object.values(exercises).map(item =>
+        `<option value="${item.id}" ${ui.progressId === item.id ? "selected" : ""}>${item.title}</option>`).join("")}</select></label>
+      ${progressChart(rows, item)}
+      <div class="stack">${rows.length ? rows.map(({ w, stats }) => {
+        const reps = stats.unilateral ? `Л ${metric(stats.left)} · П ${metric(stats.right)}` : metric(stats.reps);
+        const weight = stats.kg === null ? "—" : `${metric(stats.kg)} кг`;
+        return `<section class="panel stack progress-entry">
+          <div class="spread wrap"><h2>${sheetDate(w.date)}</h2><span class="muted">${stats.setCount} подх.</span></div>
+          <dl class="progress-metric">
+            <dt class="muted">Повторы / вес</dt>
+            <dd><strong>${reps} / ${weight}</strong></dd>
+          </dl>
+        </section>`;
+      }).join("") : '<p class="panel muted">Записанных подходов по этому упражнению ещё нет.</p>'}</div></div>`;
+  }
+
+  function progressChart(rows, item) {
+    const weighted = model.numericLoads.includes(item.load.kind);
+    const fields = weighted ? ["kg"] : item.unilateral ? ["left", "right"] : ["reps"];
+    const points = rows.filter(({ stats }) => fields.some(field => Number.isFinite(stats[field])))
+      .sort((a, b) => a.w.date.localeCompare(b.w.date) || a.w.createdAt - b.w.createdAt)
+      .map(({ w, stats }) => ({ date: w.date, values: fields.map(field => stats[field]) }));
+    const title = weighted ? "Динамика веса, кг" : "Динамика повторений";
+    const label = weighted ? "График среднего веса" : "График среднего числа повторений";
+    const empty = weighted ? "График появится после записи рабочего веса." : "График появится после записи повторений.";
+    const legend = fields.length === 2 ? '<p class="muted">Левая сторона — сплошная линия, правая — пунктирная.</p>' : "";
+    const content = points.length
+      ? `<canvas class="progress-plot" role="img" aria-label="${label}. Значения по тренировкам приведены ниже."
+          data-progress-chart="${safe(JSON.stringify({ points, weighted, seriesCount: fields.length }))}"></canvas>${legend}`
+      : `<p class="muted">${empty}</p>`;
+    return `<figure class="panel stack"><figcaption><h2>${title}</h2></figcaption>${content}</figure>`;
+  }
+
+  function drawProgressChart() {
+    const canvas = screen.querySelector("[data-progress-chart]");
+    if (!canvas) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+
+    const { points, weighted, seriesCount } = JSON.parse(canvas.dataset.progressChart);
+    const { clientWidth: width, clientHeight: height } = canvas;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+
+    const colors = getComputedStyle(canvas);
+    const maxValue = points.reduce((max, point) => Math.max(max, ...point.values), 0);
+    const rawStep = Math.max(maxValue, 1) / 4;
+    const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+    const niceStep = [1, 2, 2.5, 5, 10].find(value => value >= rawStep / magnitude) * magnitude;
+    const step = weighted ? niceStep : Math.max(1, Math.ceil(niceStep));
+    const gridSteps = Math.ceil(Math.max(maxValue, 1) / step);
+    const maxTick = gridSteps * step;
+    const top = 12;
+    const bottom = height - 23;
+    context.font = "12px system-ui, sans-serif";
+    const left = Math.ceil(context.measureText(numberText(maxTick)).width) + 10;
+    const right = width - 6;
+    const first = points[0].date;
+    const last = points.at(-1).date;
+    const startDay = Date.parse(first);
+    const span = Date.parse(last) - startDay;
+    const position = index => span ? (Date.parse(points[index].date) - startDay) / span
+      : index / (points.length - 1 || 1);
+    const x = index => points.length === 1 ? (left + right) / 2 : left + position(index) * (right - left);
+    const y = value => bottom - value * (bottom - top) / maxTick;
+
+    context.fillStyle = colors.getPropertyValue("--muted");
+    context.textAlign = "right";
+    context.textBaseline = "middle";
+    for (let i = 0; i <= gridSteps; i++) {
+      const value = i * step;
+      context.fillText(numberText(value), left - 8, y(value));
+      context.beginPath();
+      context.strokeStyle = colors.getPropertyValue("--line");
+      context.moveTo(left, y(value));
+      context.lineTo(right, y(value));
+      context.stroke();
+    }
+    context.textBaseline = "bottom";
+    const dateLength = first.slice(0, 4) === last.slice(0, 4) ? 5 : 10;
+    if (first === last) {
+      context.textAlign = "center";
+      context.fillText(sheetDate(first).slice(0, dateLength), (left + right) / 2, height);
+    } else {
+      context.textAlign = "left";
+      context.fillText(sheetDate(first).slice(0, dateLength), left, height);
+      context.textAlign = "right";
+      context.fillText(sheetDate(last).slice(0, dateLength), right, height);
+    }
+
+    const radius = points.length > 30 ? 2 : 3.5;
+    context.lineWidth = 2;
+    for (let series = 0; series < seriesCount; series++) {
+      const positions = points.flatMap(({ values }, i) =>
+        Number.isFinite(values[series]) ? [{ x: x(i), y: y(values[series]) }] : []);
+      if (!positions.length) continue;
+
+      context.strokeStyle = colors.getPropertyValue(series === 0 ? "--green" : "--blue-ink");
+      context.fillStyle = context.strokeStyle;
+      context.setLineDash(series === 0 ? [] : [5, 3]);
+      context.beginPath();
+      context.moveTo(positions[0].x, positions[0].y);
+      positions.slice(1).forEach(point => context.lineTo(point.x, point.y));
+      context.stroke();
+      positions.forEach(point => {
+        context.beginPath();
+        context.arc(point.x, point.y, radius, 0, 2 * Math.PI);
+        context.fill();
+      });
+    }
+  }
+
+  function workoutFilters(selection) {
+    const periods = [["week", "Эта неделя"], ["month", "Этот месяц"], ["year", "Этот год"], ["all", "Всё время"]];
+    const trainingTypes = [["all", "Общее"], ...Object.values(programs).map(p => [p.id, p.title])];
+    const filters = [
+      ["period", "Период", periods],
+      ["program", "Тренировка", trainingTypes]
+    ];
+    return `<div class="stack">${filters.map(([key, label, options]) => `<div class="workout-filter-row"
+      role="group" aria-label="${label}" data-workout-filter="${key}">
+        ${options.map(([value, name]) => button(name, "workout-filter", "",
+          `data-id="${value}" aria-pressed="${selection[key] === value}"`)).join("")}
+      </div>`).join("")}</div>`;
+  }
+
+  function analytics() {
+    return `<div class="stack-lg">${head("Аналитика")}
+      ${workoutFilters(ui.workoutFilters.analytics)}
+      <div id="analytics-results" data-workout-filter-results aria-live="polite" aria-atomic="true">${analyticsResults()}</div>
+      </div>`;
+  }
+
+  function analyticsResults() {
+    const { count, seconds, timeByPhase } = model.analyticsTotals(state.history, ui.workoutFilters.analytics);
+    return `<div class="stack">
+      <dl class="panel summary"><div><dt>Тренировки</dt><dd>${count}</dd></div>
+      <div><dt>Общее время</dt><dd>${duration(seconds)}</dd></div></dl>
+      ${timeChart(timeByPhase, seconds)}</div>`;
+  }
+
+  function timeChart(timeByPhase, seconds) {
+    const title = "<figcaption><h2>Распределение времени</h2></figcaption>";
+    if (!seconds) {
+      return `<figure class="panel stack">${title}
+        <p class="muted">Диаграмма появится, когда в выбранных тренировках будет записано время.</p></figure>`;
+    }
+
+    const phases = [
+      ["warmup", "Разминка"], ["strength", "Силовая часть"], ["cooldown", "Заминка"], ["stretch", "Растяжка"]
+    ].map(([phase, label]) => {
+      const time = timeByPhase[phase];
+      const share = 100 * time / seconds;
+      return { phase, label, time, share, percent: Math.floor(share) };
+    });
+    const remainder = 100 - phases.reduce((total, item) => total + item.percent, 0);
+    const byFraction = phases.slice().sort((a, b) => (b.share - b.percent) - (a.share - a.percent));
+    for (const item of byFraction.slice(0, remainder)) item.percent++;
+
+    return `<figure class="panel stack">${title}
+      <div class="time-chart-bar" aria-hidden="true">
+        ${phases.filter(({ time }) => time).map(({ phase, share }) =>
+          `<span class="time-chart-${phase}" style="width:${share}%"></span>`).join("")}</div>
+      <ul class="time-chart-legend">${phases.map(({ phase, label, time, percent }) =>
+        `<li><span class="time-chart-${phase}" aria-hidden="true"></span><span>${label}</span>
+          <strong>${duration(time)}</strong><span>${percent}%</span></li>`).join("")}</ul></figure>`;
+  }
+
+  function selectWorkoutFilter(control) {
+    const group = control.closest("[data-workout-filter]");
+    ui.workoutFilters[ui.tab][group.dataset.workoutFilter] = control.dataset.id;
+    for (const choice of group.querySelectorAll("button")) {
+      choice.setAttribute("aria-pressed", String(choice === control));
+    }
+    screen.querySelector("[data-workout-filter-results]").innerHTML = ui.tab === "diary" ? diaryResults() : analyticsResults();
+  }
+
+  function settings() {
+    const storage = isMiniApp ? "Записи хранятся локально на этом устройстве."
+      : "Записи хранятся в этом браузере отдельно от будущего дневника в Telegram.";
+    return `<div class="stack-lg">${head("Настройки", isMiniApp ? "" : "Локальный прототип")}
+      <section class="panel stack"><h2>Данные</h2>
+      <p class="muted">${storage}</p>
+      <p class="muted">Резервное копирование и импорт появятся в рабочей версии.</p>
+      </section></div>`;
+  }
+
+  function liveScreen(w) {
+    const content = { warmup, lifting, rating, cooldown: recovery, review: w => review(w, true) };
+    const stages = model.stagesFor(w);
+    const currentStage = stages.indexOf(w.stage);
+    const loggingFree = w.freeLog && w.stage === "lifting";
+    return `<div class="stack-lg ${w.stage === "lifting" && !w.freeLog && !w.showExerciseList ? "lifting-flow" : ""}"><div class="screenbar">
+      <span class="pill ${w.programId === "b" ? "b" : ""}">${safe(w.title)}</span>
+      ${button("К тренировкам", "leave", "ghost compact")}</div>
+      ${loggingFree ? "" : `<div class="steps" aria-label="Этап ${currentStage + 1} из ${stages.length}">
+      ${stages.map((_, i) => `<i class="${i <= currentStage ? "on" : ""}"></i>`).join("")}</div>`}
+      ${errorBox()}${loggingFree ? freeExercise(w) : content[w.stage](w)}</div>`;
+  }
+
+  function footer(w) {
+    if (ui.tab === "workout" && ui.workoutView === "blocked") {
+      return `<div class="actions">${button("На главный экран", "leave", "primary")}</div>`;
+    }
+    if (ui.workoutView !== "live" || ui.tab !== "workout" || !w) {
+      return `<nav aria-label="Разделы">${tabs.map(([id, title, symbol]) =>
+        `<button type="button" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ""}><span class="tab-mark" aria-hidden="true">${symbol}</span>${title}</button>`).join("")}</nav>`;
+    }
+    if (w.freeLog && w.stage === "lifting") return `<div class="actions">
+      ${button("Записать и дальше", "record-free", "primary")}${button("Завершить", "finish-free")}</div>`;
+    if (w.stage === "lifting" && w.showExerciseList && !w.rest) {
+      return `<div class="actions">${button("К упражнению", "picker-close", "primary")}</div>`;
+    }
+    let action = { warmup: ["Начать силовую часть", "start-lifting"], lifting: ["Завершить", "finish-strength"],
+      rating: ["Подтвердить оценки", "apply-ratings"], cooldown: ["К итогу", "next"],
+      review: ["Сохранить тренировку", "save"] }[w.stage];
+    const row = w.stage === "lifting" ? model.currentSet(w) : null;
+    const isCircuit = row?.round !== null && row?.round !== undefined;
+    const more = model.nextPending(w);
+    if (w.stage === "warmup" && w.strength.intervals.length) action = ["К силовой части", "start-lifting"];
+    if (w.stage === "lifting" && w.rest) action = ["Следующий круг", "end-rest"];
+    else if (isCircuit && row.status !== "skipped" && (more || w.currentId)) {
+      action = [row.status === "completed" ? "Сохранить правку" : "Записать и дальше", "record-circuit"];
+    } else if (row && !isCircuit && row.status !== "skipped" && (more || w.currentId)) {
+      action = ["Записать и дальше", "record-straight"];
+    }
+    return `<div class="actions">${w.stage === "rating" ? button("← Назад", "back-to-lifting") : ""}
+      ${button(...action, "primary")}
+      ${row && !w.rest && more && action[1] !== "finish-strength" ? button("Завершить", "finish-strength", "compact", 'aria-label="Завершить силовую часть"') : ""}
+      </div>`;
+  }
+
+  function render(scroll = true) {
+    const workout = ui.workoutView === "blocked" ? blockedWorkout : home;
+    const pages = { workout, diary, progress, analytics, program, settings };
+    const w = ui.workoutView === "live" && ui.tab === "workout" ? state.draft : null;
+    document.querySelector(".app").classList.toggle("is-lifting", Boolean(w?.stage === "lifting" && !w.freeLog && !w.showExerciseList));
+    screen.innerHTML = w ? liveScreen(w) : pages[ui.tab]();
+    dock.innerHTML = footer(state.draft);
+    if (ui.tab === "progress") drawProgressChart();
+    if (scroll) window.scrollTo(0, 0);
+  }
+
+  function openTab(tab) {
+    if (tab !== ui.tab && ui.workoutFilters[ui.tab]) ui.workoutFilters[ui.tab] = { ...defaultWorkoutFilters };
+    ui.tab = tab;
+    ui.workoutView = "home";
+    ui.historyId = null;
+    ui.error = "";
+    render();
+  }
+
+  function startWorkout(programId) {
+    if (state.draft) {
+      ui.workoutView = "blocked";
+    } else {
+      state.draft = model.newWorkout(programId, state.history);
+      ui.workoutView = "live";
+      ui.roundSettings = false;
+      persist();
+    }
+    render();
+  }
+
+  function advance(w, row) {
+    const pending = model.nextPending(w, row);
+    w.currentId = pending?.id ?? null;
+    if (row.round !== null && pending?.blockId === row.blockId && pending.round > row.round) {
+      w.rest = { afterRound: row.round, startedAt: Date.now() };
+    }
+  }
+
+  function finishStrength(w) {
+    const pending = w.sets.filter(row => row.kind === "work" && row.status === "pending").length;
+    if (pending && !window.confirm(`Осталось незаписанных рабочих подходов: ${pending}. Перейти к оценкам?`)) return;
+    model.stopStrength(w);
+    w.rest = null;
+    w.stage = "rating";
+  }
+
+  function validatePhase(phase, name) {
+    if (phase.status === "done" && !validMinutes(phase.durationMinutes)) {
+      return `Укажи длительность ${name} от 1 до 999 минут.`;
+    }
+    return "";
+  }
+
+  function validMinutes(minutes) {
+    return Number.isInteger(minutes) && minutes > 0 && minutes <= 999;
+  }
+
+  function showTechnique(id) {
+    const media = exercises[id];
+    document.querySelector("#technique-title").textContent = media.title;
+    document.querySelector("#technique-content").innerHTML =
+      `<img class="technical-card" src="${media.detail}" alt="Подробная техника: ${safe(media.title)}">`;
+    technique.showModal();
+  }
+
+  function workoutById(id) {
+    return state.draft?.id === id ? state.draft : state.history.find(workout => workout.id === id);
+  }
+
+  function selectStraightSet(rowElement) {
+    const w = state.draft;
+    if (!w || !rowElement?.querySelector(".set-select")) return;
+    w.currentId = rowElement.dataset.setRow;
+    for (const row of screen.querySelectorAll("[data-set-row]")) {
+      const active = row === rowElement;
+      row.classList.toggle("current", active);
+      row.querySelector(".set-select")?.setAttribute("aria-pressed", String(active));
+    }
+    dock.innerHTML = footer(w);
+    persist();
+  }
+
+  function revealCurrentSet(w) {
+    if (!w.currentId) return;
+    const row = [...screen.querySelectorAll("[data-set-row]")].find(candidate => candidate.dataset.setRow === w.currentId);
+    if (row && (row.getBoundingClientRect().top < 8 || row.getBoundingClientRect().bottom > dock.getBoundingClientRect().top)) {
+      row.scrollIntoView({ block: "center" });
+    }
+  }
+
+  function handleAction(action, id) {
+    ui.error = "";
+    if (action === "start") {
+      if (ui.tab === "workout" && ui.workoutView === "home") startWorkout(id);
+      return;
+    }
+    if (action === "leave") {
+      openTab("workout");
+      return;
+    }
+
+    const w = state.draft;
+    if (action === "resume" && w) {
+      ui.workoutView = "live";
+      render();
+      if (w.stage === "lifting") revealCurrentSet(w);
+      return;
+    }
+    const originalExerciseId = w && model.currentSet(w)?.exerciseId;
+    if (action === "delete-draft" && w) {
+      if (!window.confirm("Удалить черновик тренировки? Восстановить его не получится.")) return;
+      state.draft = null;
+      ui.workoutView = "home";
+      ui.roundSettings = false;
+    } else if (action === "reset-strength-time") {
+      const selected = workoutById(id);
+      if (selected) {
+        selected.strength.manualSeconds = null;
+        selected.updatedAt = Date.now();
+      }
+    } else if (action === "history-open") ui.historyId = id;
+    else if (action === "history-back") ui.historyId = null;
+    else if (action === "show-program") ui.programId = id;
+    else if (w && ui.workoutView === "live") {
+      const active = model.currentSet(w);
+      const block = w.blocks.find(block => block.id === active?.blockId);
+      if (action === "start-lifting") {
+        if (w.warmup.status === "custom" && (!w.warmup.activity.trim() || !validMinutes(w.warmup.durationMinutes))) {
+          ui.error = "Укажи вид разминки и длительность от 1 до 999 минут.";
+        } else {
+          if (!w.strength.intervals.length) model.startStrength(w);
+          w.stage = "lifting";
+        }
+      } else if (action === "back-to-lifting" && w.stage === "rating") w.stage = "lifting";
+      else if (action === "edit-stage" && model.stagesFor(w).includes(id)) w.stage = id;
+      else if (w.freeLog && w.stage === "lifting" && action === "record-free") model.recordFreeExercise(w);
+      else if (w.freeLog && w.stage === "lifting" && action === "finish-free") {
+        model.stopStrength(w);
+        w.stage = "rating";
+      }
+      else if (action === "resume-timer") model.startStrength(w);
+      else if (action === "finish-strength") finishStrength(w);
+      else if (action === "end-rest") w.rest = null;
+      else if (action === "picker") w.showExerciseList = true;
+      else if (action === "picker-close") w.showExerciseList = false;
+      else if (action === "select-set") {
+        const row = [...screen.querySelectorAll("[data-set-row]")].find(candidate => candidate.dataset.setRow === id);
+        selectStraightSet(row);
+        return;
+      }
+      else if (action === "pick-exercise") {
+        const rows = model.orderedSets(w).filter(row => row.exerciseId === id);
+        if (!rows.length) {
+          const owner = w.blocks.find(block => block.exerciseIds.includes(id));
+          const row = model.makeSet(w, owner.id, id, owner.rounds ? 1 : null);
+          w.sets.push(row);
+          rows.push(row);
+        }
+        w.currentId = (rows.find(row => row.status === "pending" && row.kind === "work") ?? rows.at(-1)).id;
+        w.showExerciseList = false;
+      } else if (action === "move-up" || action === "move-down") {
+        const siblings = w.blocks.find(block => block.exerciseIds.includes(id))?.exerciseIds;
+        const at = siblings.indexOf(id);
+        const to = at + (action === "move-up" ? -1 : 1);
+        if (to >= 0 && to < siblings.length) [siblings[at], siblings[to]] = [siblings[to], siblings[at]];
+      } else if (action === "record-set" || action === "record-circuit" || action === "record-straight") {
+        const target = action === "record-set" ? w.sets.find(row => row.id === id) : active;
+        ui.error = model.recordSet(w, target);
+        if (!ui.error && action !== "record-set") advance(w, target);
+      } else if (action === "add-set" || action === "add-warmup") {
+        const kind = action === "add-warmup" ? "warmup" : "work";
+        if (kind === "work" || model.canLogWarmup(w, active.exerciseId)) {
+          const added = model.makeSet(w, block.id, active.exerciseId, kind === "warmup" ? active.round : null, kind);
+          const pending = w.sets.some(row => row.exerciseId === active.exerciseId && model.isPending(w, row));
+          w.sets.push(added);
+          w.currentId = block.mode === "straight" && (kind === "warmup" || !pending) ? added.id : active.id;
+        }
+      } else if (action === "remove-set") {
+        const target = w.sets.find(row => row.id === id);
+        if (target.status !== "completed" || window.confirm("Убрать уже записанный подход из черновика?")) {
+          const alternative = model.nextPending(w, target);
+          w.sets = w.sets.filter(row => row.id !== id);
+          if (w.currentId === id || active.id === id) w.currentId = alternative?.id ?? null;
+        }
+      } else if (action === "skip-exercise") {
+        model.recordSkip(w, active.exerciseId);
+        advance(w, active);
+      } else if (action === "round-settings") ui.roundSettings = !ui.roundSettings;
+      else if (action === "round-less" || action === "round-more") {
+        const count = block.rounds + (action === "round-less" ? -1 : 1);
+        if (model.changeRounds(w, block, count) !== null) ui.error = "Выбери от 1 до 6 кругов, сохранив уже записанные.";
+      } else if (action === "apply-ratings") {
+        if (!w.assessmentDraft.difficulty || !w.assessmentDraft.wellbeing) ui.error = "Выбери сложность и самочувствие.";
+        else {
+          w.assessment = model.clone(w.assessmentDraft);
+          w.stage = w.freeLog ? "review" : "cooldown";
+        }
+      } else if (action === "next" && w.stage === "cooldown") {
+        ui.error = validatePhase(w.cooldown, "заминки") || validatePhase(w.stretch, "растяжки");
+        if (!ui.error) w.stage = "review";
+      } else if (action === "save") {
+        const timeForm = screen.querySelector("details[open] [data-strength-time]");
+        if (timeForm && !updateStrengthTime(w, timeForm)) return;
+        if (w.freeLog?.draftNote.trim()) model.recordFreeExercise(w);
+        model.stopStrength(w);
+        w.completedAt = Date.now();
+        w.updatedAt = w.completedAt;
+        state.history.push(w);
+        state.draft = null;
+        ui.workoutView = "home";
+        ui.tab = "diary";
+        ui.historyId = w.id;
+      }
+    }
+    persist();
+    const sameExercise = w && model.currentSet(w)?.exerciseId === originalExerciseId;
+    const locallyUpdated = ["round-settings", "round-less", "round-more", "add-set", "add-warmup",
+      "move-up", "move-down", "remove-set", "resume-timer", "reset-strength-time"].includes(action)
+      || (action === "record-straight" && sameExercise);
+    render(!locallyUpdated);
+    if (!ui.error && ui.workoutView === "live" && w?.stage === "lifting" &&
+      (action === "back-to-lifting" || (action === "record-straight" && sameExercise) ||
+        (action === "add-warmup" && !model.currentSet(w)?.round))) {
+      revealCurrentSet(w);
+    }
+    if (ui.error) screen.querySelector("[role=alert]")?.scrollIntoView({ block: "nearest" });
+  }
+
+  function bindInput(input) {
+    const path = input.dataset.path;
+    const parts = path.split(".");
+    const key = parts.pop();
+    const target = parts.reduce((value, part) => value[part], state.draft);
+    const typed = input.type === "number" ? (Number.isNaN(input.valueAsNumber) ? null : input.valueAsNumber)
+      : path.startsWith("assessmentDraft.") && input.type === "radio" ? Number(input.value) : input.value;
+    target[key] = typed;
+    if (path === "warmup.status") {
+      if (typed === "rowing") { target.activity = "Гребля"; target.durationMinutes = 5; }
+      else if (target.activity === "Гребля") { target.activity = ""; target.durationMinutes = 0; }
+    }
+    persist();
+  }
+
+  document.addEventListener("click", event => {
+    const trigger = event.target.closest("[data-tab], [data-action]");
+    if (!trigger || trigger.disabled) return;
+    const { tab, action, id } = trigger.dataset;
+    if (tab) { event.preventDefault(); openTab(tab); }
+    else if (action === "workout-filter") selectWorkoutFilter(trigger);
+    else if (action === "technique") showTechnique(id);
+    else handleAction(action, id);
+  });
+  screen.addEventListener("input", event => {
+    const input = event.target;
+    if (input.dataset.path && input.type !== "radio") bindInput(input);
+  });
+  screen.addEventListener("focusin", event => {
+    if (event.target.matches("input[data-path^='sets.']")) {
+      const row = event.target.closest("[data-set-row]");
+      if (row && row.dataset.setRow !== model.currentSet(state.draft)?.id) selectStraightSet(row);
+    }
+  });
+  screen.addEventListener("submit", event => {
+    const id = event.target.dataset.strengthTime;
+    if (!id) return;
+    event.preventDefault();
+    const w = workoutById(id);
+    if (!w || !updateStrengthTime(w, event.target)) return;
+    persist();
+    render(false);
+  });
+  screen.addEventListener("change", event => {
+    const input = event.target;
+    if (input.id === "progress-exercise") { ui.progressId = input.value; render(false); }
+    else if (input.dataset.path && input.type === "radio") {
+      bindInput(input);
+      if (!input.dataset.path.startsWith("assessmentDraft.")) render(false);
+    }
+  });
+  window.addEventListener("resize", drawProgressChart);
+  setInterval(() => {
+    const w = state.draft;
+    if (!w || ui.workoutView !== "live") return;
+    const timer = document.querySelector("#strength-clock");
+    const rest = document.querySelector("#rest-clock");
+    if (timer) timer.value = clock(model.strengthSeconds(w));
+    if (rest && w.rest) rest.value = clock(Math.max(0, Math.floor((Date.now() - w.rest.startedAt) / 1000)));
+  }, 1000);
+  render();
+  if (state.draft?.stage === "lifting") revealCurrentSet(state.draft);
+})();
