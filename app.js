@@ -1,6 +1,7 @@
 (() => {
   const { exercises, programs, loadLabels, muscleGroups } = globalThis.TrainingCatalog;
   const model = globalThis.WorkoutModel;
+  const backup = globalThis.TrainingBackup;
   const screen = document.querySelector("#screen");
   const dock = document.querySelector("#dock");
   const warning = document.querySelector("#storage-warning");
@@ -32,6 +33,7 @@
       if (!found) return model.initialState();
       const state = JSON.parse(found);
       if (state.schemaVersion === 1 && Array.isArray(state.history)) {
+        state.settings ??= { lastExportAt: null };
         if (state.draft) model.restoreDraft(state.draft);
         return state;
       }
@@ -48,14 +50,20 @@
     historyId: null, progressId: "a01-hip-thrust", programId: "a",
     workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
 
-  function persist() {
-    if (state.draft) state.draft.updatedAt = Date.now();
+  function writeState(value) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      localStorage.setItem(storageKey, JSON.stringify(value));
       reportStorage("");
+      return true;
     } catch {
       reportStorage(storageMessage);
+      return false;
     }
+  }
+
+  function persist() {
+    if (state.draft) state.draft.updatedAt = Date.now();
+    return writeState(state);
   }
 
   const safe = value => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -230,12 +238,12 @@
     const working = selected.filter(set => set.kind === "work");
     const previous = previousText(item, isCircuit, row.round);
     return `${timerPanel(w)}<section class="panel exercise-hero">
-      <div class="spread"><span class="pill ${w.programId === "b" ? "b" : ""}">${block.title}</span><span class="stepmeta">${index} из ${count} упражнений</span></div>
+      <div class="spread"><span class="pill ${w.programId === "b" ? "b" : ""}">${safe(block.title)}</span><span class="stepmeta">${index} из ${count} упражнений</span></div>
       <h1>${safe(item.title)}</h1>
       <div class="row wrap"><span class="pill pink">${isCircuit ? `Круг ${row.round} из ${block.rounds}` : `${item.plannedSets} подхода`}</span>
         <span class="stepmeta">${item.reps.min}–${item.reps.max} повт.${item.unilateral ? " на ногу" : ""} · ${initialLoadText(item)}</span></div>
       <button type="button" class="button full" data-action="technique" data-id="${media.id}" aria-label="Открыть технику: ${safe(item.title)}">
-        ${art(media, 184, 61)}<span>Техника</span>
+        ${art(media, 184, 61)}
       </button>
       <p class="cue">${media.cue}</p>
       <p class="muted">${previous}</p>
@@ -257,7 +265,7 @@
 
   function exercisePicker(w) {
     return `${head("Упражнения", "Можно открыть другое упражнение или изменить порядок в блоке.")}
-      ${w.blocks.map(block => `<section class="panel stack"><h2>${block.title}</h2>
+      ${w.blocks.map(block => `<section class="panel stack"><h2>${safe(block.title)}</h2>
         ${block.exerciseIds.map((id, i) => `<div class="exercise-link">
           ${button(safe(w.items[id].title), "pick-exercise", "compact grow", `data-id="${id}"`)}
           <button type="button" class="icon-button" data-action="move-up" data-id="${id}" aria-label="Выше: ${safe(w.items[id].title)}" ${i === 0 ? "disabled" : ""}>↑</button>
@@ -617,11 +625,109 @@
   function settings() {
     const storage = isMiniApp ? "Записи хранятся локально на этом устройстве."
       : "Записи хранятся в этом браузере отдельно от будущего дневника в Telegram.";
+    const last = state.settings.lastExportAt;
+    const lastBackup = last == null ? "Резервная копия ещё не создавалась."
+      : `Последняя копия · ${new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(last)}`;
+    const restored = ui.pendingRestore;
     return `<div class="stack-lg">${head("Настройки", isMiniApp ? "" : "Локальный прототип")}
       <section class="panel stack"><h2>Данные</h2>
       <p class="muted">${storage}</p>
-      <p class="muted">Резервное копирование и импорт появятся в рабочей версии.</p>
+      <p class="muted">${lastBackup}</p>
+      ${button("Сохранить резервную копию (JSON)", "export-backup", "primary full")}
+      ${button("Восстановить из JSON", "import-backup", "full")}
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      <p class="muted">Восстановление заменит текущий дневник и черновик содержимым файла.</p>
+      ${restored ? `<div class="stack">
+        <p>В файле тренировок — ${restored.history.length}. ${restored.draft ? "В файле есть черновик." : ""}</p>
+        <div class="row wrap">${button("Отмена", "cancel-restore")}
+          ${button("Заменить дневник", "apply-restore", "danger grow")}</div>
+      </div>` : ""}
+      ${button("Выгрузить результаты для Excel (CSV)", "export-csv", "full")}
+      ${ui.backupMessage ? `<p class="${ui.backupError ? "notice" : "muted"}" role="status">${safe(ui.backupMessage)}</p>` : ""}
       </section></div>`;
+  }
+
+  function backupMessage(message, error = false) {
+    ui.backupMessage = message;
+    ui.backupError = error;
+    if (ui.tab === "settings") render(false);
+  }
+
+  async function saveFile(file) {
+    const share = { files: [file] };
+    if (navigator.canShare?.(share)) {
+      try {
+        await navigator.share(share);
+        return true;
+      } catch (error) {
+        if (error.name === "AbortError") return false;
+      }
+    }
+
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return true;
+  }
+
+  async function exportDiary(kind) {
+    if (ui.backupBusy) return;
+    ui.backupBusy = true;
+    try {
+      const now = Date.now();
+      const day = new Intl.DateTimeFormat("sv-SE").format(now);
+      const json = kind === "json";
+      const contents = json ? backup.serialize(state, now) : backup.csv(state.history);
+      const file = new File([contents], `training-journal-${day}.${kind}`,
+        { type: json ? "application/json" : "text/csv;charset=utf-8" });
+      if (!await saveFile(file)) return;
+      if (json) {
+        state.settings.lastExportAt = now;
+        writeState(state);
+      }
+      backupMessage(json ? "Резервная копия JSON подготовлена." : "Таблица CSV подготовлена.");
+    } catch {
+      backupMessage("Не удалось сохранить файл. Попробуй ещё раз.", true);
+    } finally {
+      ui.backupBusy = false;
+    }
+  }
+
+  async function readBackupFile(input) {
+    const file = input.files[0];
+    input.value = "";
+    if (!file || ui.backupBusy) return;
+    ui.backupBusy = true;
+    ui.pendingRestore = null;
+    try {
+      const restored = backup.restore(await file.text());
+      if (ui.tab !== "settings") return;
+      ui.pendingRestore = restored;
+      backupMessage("");
+    } catch (error) {
+      backupMessage(`${error.message} Текущий дневник сохранён.`, true);
+    } finally {
+      ui.backupBusy = false;
+    }
+  }
+
+  function applyRestore() {
+    const restored = ui.pendingRestore;
+    if (!restored) return;
+    if (!writeState(restored)) {
+      backupMessage("Не удалось записать копию в хранилище. Текущий дневник сохранён.", true);
+      return;
+    }
+    Object.assign(state, restored);
+    ui.pendingRestore = null;
+    ui.historyId = null;
+    ui.roundSettings = false;
+    backupMessage(`Дневник восстановлен. Тренировок — ${restored.history.length}.${restored.draft ? " Черновик доступен на вкладке «Тренировка»." : ""}`);
   }
 
   function liveScreen(w) {
@@ -682,6 +788,7 @@
 
   function openTab(tab) {
     if (tab !== ui.tab && ui.workoutFilters[ui.tab]) ui.workoutFilters[ui.tab] = { ...defaultWorkoutFilters };
+    if (tab !== "settings") ui.pendingRestore = null;
     ui.tab = tab;
     ui.workoutView = "home";
     ui.historyId = null;
@@ -919,6 +1026,15 @@
     if (!trigger || trigger.disabled) return;
     const { tab, action, id } = trigger.dataset;
     if (tab) { event.preventDefault(); openTab(tab); }
+    else if (action === "export-backup" || action === "export-csv") exportDiary(action === "export-backup" ? "json" : "csv");
+    else if (action === "import-backup") {
+      if (!ui.backupBusy) screen.querySelector("#backup-file").click();
+    }
+    else if (action === "apply-restore") applyRestore();
+    else if (action === "cancel-restore") {
+      ui.pendingRestore = null;
+      backupMessage("Восстановление отменено.");
+    }
     else if (action === "workout-filter") selectWorkoutFilter(trigger);
     else if (action === "technique") showTechnique(id);
     else handleAction(action, id);
@@ -945,6 +1061,7 @@
   screen.addEventListener("change", event => {
     const input = event.target;
     if (input.id === "progress-exercise") { ui.progressId = input.value; render(false); }
+    else if (input.id === "backup-file") readBackupFile(input);
     else if (input.dataset.path && input.type === "radio") {
       bindInput(input);
       if (!input.dataset.path.startsWith("assessmentDraft.")) render(false);
