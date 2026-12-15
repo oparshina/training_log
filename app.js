@@ -184,8 +184,14 @@
   }
 
   function freeExercise(w) {
-    return `${head(`Упражнение ${w.freeLog.entries.length + 1}`)}
-      ${note("freeLog.draftNote", w.freeLog.draftNote, "Комментарий")}`;
+    const log = w.freeLog;
+    return `${head(`Упражнение ${log.entries.length + 1}`)}
+      ${field("freeLog.draftTitle", "Название", log.draftTitle)}
+      <label class="field">Тип<select id="free-exercise-type">
+        ${Object.entries(model.phaseLabels).map(([type, label]) =>
+          `<option value="${type}" ${type === log.draftType ? "selected" : ""}>${type === "strength" ? "Силовая" : label}</option>`).join("")}
+      </select></label>
+      ${note("freeLog.draftNote", log.draftNote)}`;
   }
 
   function blockedWorkout() {
@@ -382,7 +388,7 @@
   function review(w, editable) {
     const sum = model.summary(w);
     const free = w.freeLog;
-    const freeNotes = model.freeExerciseNotes(w);
+    const freeExercises = model.freeExercises(w);
     const notes = [
       ["Разминка", w.warmup.note], ["Комментарий о тренировке", model.workoutComment(w)],
       ["Заминка", w.cooldown.note], ["Растяжка", w.stretch.note]
@@ -394,6 +400,7 @@
           <div><dt>Силовая часть</dt><dd>${duration(sum.strength)}</dd></div>
           ${!free || sum.cooldown ? `<div><dt>Заминка</dt><dd>${duration(sum.cooldown)}</dd></div>` : ""}
           ${!free || sum.stretch ? `<div><dt>Растяжка</dt><dd>${duration(sum.stretch)}</dd></div>` : ""}
+          ${sum.other ? `<div><dt>Другое</dt><dd>${duration(sum.other)}</dd></div>` : ""}
           <div class="total"><dt>Всего</dt><dd>${duration(sum.total)}</dd></div>
           ${free && !sum.sets ? `<div><dt>Записано упражнений</dt><dd>${sum.exercises}</dd></div>`
             : `<div><dt>Упражнения / рабочие подходы</dt><dd>${sum.exercises} / ${sum.sets}</dd></div>`}
@@ -402,9 +409,10 @@
         </dl>
         ${notes.map(([label, value]) => `<div><h3>${label}</h3><p class="muted long-text">${safe(value)}</p></div>`).join("")}
       </section>
-      ${freeNotes.length ? `<section class="panel stack"><h2>Записанные упражнения</h2>
-        ${freeNotes.map((note, i) => `<div><h3>Упражнение ${i + 1}</h3>
-          <p class="muted long-text">${safe(note || "Без комментария")}</p></div>`).join("")}</section>` : ""}
+      ${freeExercises.length ? `<section class="panel stack"><h2>Записанные упражнения</h2>
+        ${freeExercises.map((entry, i) => `<div><h3>${safe(entry.title ?? `Упражнение ${i + 1}`)}</h3>
+          ${entry.type ? `<p class="muted">${model.phaseLabels[entry.type]} · ${duration(entry.seconds)}</p>` : ""}
+          ${entry.note ? `<p class="muted long-text">${safe(entry.note)}</p>` : ""}</div>`).join("")}</section>` : ""}
       ${strengthTimeForm(w)}
       ${editable ? `<section class="panel stack"><h2>Исправить данные</h2>
       <div class="row wrap">${model.stagesFor(w).slice(0, -1).map(stage => button(stageNames[stage], "edit-stage", "compact", `data-id="${stage}"`)).join("")}</div></section>`
@@ -711,9 +719,8 @@
         <p class="muted">Диаграмма появится, когда в выбранных тренировках будет записано время.</p></figure>`;
     }
 
-    const phases = [
-      ["warmup", "Разминка"], ["strength", "Силовая часть"], ["cooldown", "Заминка"], ["stretch", "Растяжка"]
-    ].map(([phase, label]) => {
+    const phaseEntries = Object.entries(model.phaseLabels).filter(([phase]) => phase !== "other" || timeByPhase.other);
+    const phases = phaseEntries.map(([phase, label]) => {
       const time = timeByPhase[phase];
       const share = 100 * time / seconds;
       return { phase, label, time, share, percent: Math.floor(share) };
@@ -1135,11 +1142,13 @@
           if (!w.strength.intervals.length) model.startStrength(w);
           w.stage = "lifting";
         }
-      } else if (action === "edit-stage" && model.stagesFor(w).includes(id)) w.stage = id;
-      else if (w.freeLog && w.stage === "lifting" && action === "record-free") model.recordFreeExercise(w);
+      } else if (action === "edit-stage" && model.stagesFor(w).includes(id)) {
+        w.stage = id;
+        if (w.freeLog && id === "lifting") w.freeLog.draftStartedAt ??= Date.now();
+      } else if (w.freeLog && w.stage === "lifting" && action === "record-free") ui.error = model.recordFreeExercise(w);
       else if (w.freeLog && w.stage === "lifting" && action === "finish-free") {
-        model.stopStrength(w);
-        w.stage = "rating";
+        ui.error = model.finishFreeExercises(w);
+        if (!ui.error) w.stage = "rating";
       }
       else if (action === "resume-timer") model.startStrength(w);
       else if (action === "finish-strength") finishStrength(w);
@@ -1201,7 +1210,6 @@
       } else if (action === "save") {
         const timeForm = screen.querySelector("details[open] [data-strength-time]");
         if (timeForm && !updateStrengthTime(w, timeForm)) return;
-        if (w.freeLog?.draftNote.trim()) model.recordFreeExercise(w);
         model.stopStrength(w);
         w.completedAt = Date.now();
         w.updatedAt = w.completedAt;
@@ -1305,6 +1313,10 @@
     const input = event.target;
     if (input.id === "progress-exercise") { ui.progressId = input.value; render(false); }
     else if (input.id === "backup-file") readBackupFile(input);
+    else if (input.id === "free-exercise-type") {
+      state.draft.freeLog.draftType = input.value;
+      persist();
+    }
     else if (input.dataset.path && input.type === "radio") {
       bindInput(input);
       render(false);

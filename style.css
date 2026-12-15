@@ -166,6 +166,7 @@ output { font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: cente
 .time-chart-strength { background: var(--green); }
 .time-chart-cooldown { background: #d3a454; }
 .time-chart-stretch { background: #a78ac9; }
+.time-chart-other { background: #657280; }
 .time-chart-legend { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
 .time-chart-legend li {
   display: grid; grid-template-columns: 10px 1fr auto minmax(2.6em, auto);

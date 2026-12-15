@@ -109,7 +109,13 @@
     if (session.freeLog !== undefined) {
       const log = session.freeLog;
       requireData(session.programId === "free" && object(log) && text(log.draftNote) && Array.isArray(log.entries)
-        && log.entries.every(entry => object(entry) && identifier(entry.id) && text(entry.note))
+        && (log.draftTitle === undefined || text(log.draftTitle))
+        && (log.draftType === undefined || Object.hasOwn(model.phaseLabels, log.draftType))
+        && (log.draftStartedAt === undefined || nullable(log.draftStartedAt, timestamp))
+        && log.entries.every(entry => object(entry) && identifier(entry.id) && text(entry.note) && (
+          (entry.title === undefined && entry.type === undefined && entry.seconds === undefined)
+          || (text(entry.title) && Boolean(entry.title.trim()) && Object.hasOwn(model.phaseLabels, entry.type)
+            && integer(entry.seconds, 0))))
         && unique(log.entries.map(entry => entry.id)));
     }
   }
@@ -164,7 +170,7 @@
       "Способ учёта нагрузки", "Вес, кг", "Число снарядов", "Повторы", "Левая сторона", "Правая сторона",
       "Комментарий к упражнению", "Разминка, с", "Силовая часть, с", "Заминка, с", "Растяжка, с", "Всего, с",
       "Сложность", "Самочувствие", "Комментарий к тренировке", "Комментарий к разминке",
-      "Комментарий к заминке", "Комментарий к растяжке"
+      "Комментарий к заминке", "Комментарий к растяжке", "Тип свободного упражнения", "Время упражнения, с", "Другое, с"
     ]];
     for (const w of history) {
       const time = model.summary(w);
@@ -177,12 +183,12 @@
         const { kg, reps, left, right } = set.result;
         rows.push([...common, set.kind === "warmup" ? "Разминочный подход" : "Рабочий подход",
           item.title, set.sequence, set.round, loadLabels[item.load.kind], kg, item.load.implementsCount,
-          reps, left, right, "", ...totals]);
+          reps, left, right, "", ...totals, "", "", time.other]);
       }
-      const notes = model.freeExerciseNotes(w);
-      notes.forEach((note, i) => rows.push([...common, "Свободное упражнение", "Упражнение " + (i + 1),
-        i + 1, "", "", "", "", "", "", "", note, ...totals]));
-      if (!entries.length && !notes.length) rows.push([...common, "Тренировка", ...Array(10).fill(""), ...totals]);
+      const freeExercises = model.freeExercises(w);
+      freeExercises.forEach((entry, i) => rows.push([...common, "Свободное упражнение", entry.title ?? `Упражнение ${i + 1}`,
+        i + 1, "", "", "", "", "", "", "", entry.note, ...totals, model.phaseLabels[entry.type], entry.seconds, time.other]));
+      if (!entries.length && !freeExercises.length) rows.push([...common, "Тренировка", ...Array(10).fill(""), ...totals, "", "", time.other]);
     }
     return "\uFEFF" + rows.map(row => row.map(csvCell).join(";")).join("\r\n") + "\r\n";
   }

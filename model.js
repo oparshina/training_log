@@ -3,6 +3,7 @@
   const stages = ["warmup", "lifting", "rating", "cooldown", "review"];
   const freeStages = ["lifting", "rating", "review"];
   const numericLoads = ["machine_extra", "machine_stack", "per_dumbbell", "total"];
+  const phaseLabels = { warmup: "Разминка", strength: "Силовая часть", cooldown: "Заминка", stretch: "Растяжка", other: "Другое" };
   const emptyStage = () => ({ status: "skipped", durationMinutes: 0, note: "" });
   const id = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -68,10 +69,10 @@
 
   function analyticsTotals(history, filters, now = Date.now()) {
     const workouts = filterWorkouts(history, filters, now);
-    const timeByPhase = { warmup: 0, strength: 0, cooldown: 0, stretch: 0 };
-    const phases = Object.keys(timeByPhase);
+    const phases = Object.keys(phaseLabels);
+    const timeByPhase = Object.fromEntries(phases.map(phase => [phase, 0]));
     for (const workout of workouts) {
-      const time = summary(workout);
+      const time = summary(workout, now);
       for (const phase of phases) timeByPhase[phase] += time[phase];
     }
     const seconds = Object.values(timeByPhase).reduce((total, value) => total + value, 0);
@@ -160,7 +161,7 @@
     }
     if (plan.id === "free") {
       workout.warmup = { ...emptyStage(), activity: "" };
-      startStrength(workout, now);
+      workout.freeLog = { entries: [], draftTitle: "", draftType: "strength", draftNote: "", draftStartedAt: now };
     }
     return restoreDraft(workout, now);
   }
@@ -177,9 +178,20 @@
       if (workout.stage === "warmup") {
         workout.warmup = { ...emptyStage(), activity: "" };
         workout.stage = "lifting";
-        if (!workout.strength.intervals.length) startStrength(workout, now);
       }
       if (workout.stage === "cooldown" || workout.stage === "stretch") workout.stage = "review";
+      const log = workout.freeLog;
+      log.draftTitle ??= "";
+      log.draftType ??= "strength";
+      if (log.draftStartedAt === undefined) {
+        // Earlier drafts used a single strength timer for the entire free workout.
+        stopStrength(workout, now);
+        log.draftStartedAt = workout.stage === "lifting" ? now : null;
+        if (workout.stage !== "lifting" && log.draftNote.trim()) {
+          log.entries.push({ id: id(), note: log.draftNote.trim() });
+          log.draftNote = "";
+        }
+      }
     } else if (workout.stage === "stretch") {
       workout.stage = "cooldown";
     }
@@ -190,19 +202,33 @@
     return workout.assessment?.note ?? workout.assessmentDraft?.note ?? "";
   }
 
-  function recordFreeExercise(workout) {
+  function recordFreeExercise(workout, now = Date.now()) {
     const log = workout.freeLog;
-    log.entries.push({ id: id(), note: log.draftNote.trim() });
+    const title = log.draftTitle.trim();
+    if (!title) return "Укажи название упражнения.";
+    const seconds = Math.max(0, Math.floor((now - (log.draftStartedAt ?? now)) / 1000));
+    log.entries.push({ id: id(), title, type: log.draftType, seconds, note: log.draftNote.trim() });
+    log.draftTitle = "";
+    log.draftType = "strength";
     log.draftNote = "";
+    log.draftStartedAt = now;
+    return "";
   }
 
-  function freeExerciseNotes(workout) {
-    if (!workout.freeLog) return [];
+  function finishFreeExercises(workout, now = Date.now()) {
+    const log = workout.freeLog;
+    if (log.draftTitle.trim() || log.draftNote.trim() || log.draftType !== "strength") {
+      const error = recordFreeExercise(workout, now);
+      if (error) return error;
+    }
+    log.draftStartedAt = null;
+    return "";
+  }
 
-    const notes = workout.freeLog.entries.map(entry => entry.note);
-    const pending = workout.freeLog.draftNote.trim();
-    if (pending) notes.push(pending);
-    return notes;
+  function freeExercises(workout) {
+    if (!workout.freeLog) return [];
+    const { entries, draftNote } = workout.freeLog;
+    return draftNote.trim() ? [...entries, { note: draftNote.trim() }] : entries;
   }
 
   function orderedSets(workout) {
@@ -311,26 +337,35 @@
   }
 
   function strengthSeconds(workout, now = Date.now()) {
+    if (workout.strength.manualSeconds !== null) return workout.strength.manualSeconds;
     const measured = workout.strength.intervals.reduce((seconds, interval) => seconds +
       Math.max(0, Math.floor(((interval.finishedAt ?? now) - interval.startedAt) / 1000)), 0);
-    return workout.strength.manualSeconds ?? measured;
+    return (workout.freeLog?.entries ?? []).reduce((seconds, entry) =>
+      seconds + (entry.type === "strength" ? entry.seconds : 0), measured);
   }
 
-  function summary(workout) {
-    const strength = strengthSeconds(workout);
-    const warmup = workout.warmup.status === "skipped" ? 0 : (workout.warmup.durationMinutes ?? 0) * 60;
-    const cooldown = workout.cooldown.status === "done" ? (workout.cooldown.durationMinutes ?? 0) * 60 : 0;
-    const stretch = workout.stretch.status === "done" ? (workout.stretch.durationMinutes ?? 0) * 60 : 0;
+  function summary(workout, now = Date.now()) {
+    const time = {
+      warmup: workout.warmup.status === "skipped" ? 0 : (workout.warmup.durationMinutes ?? 0) * 60,
+      strength: strengthSeconds(workout, now),
+      cooldown: workout.cooldown.status === "done" ? (workout.cooldown.durationMinutes ?? 0) * 60 : 0,
+      stretch: workout.stretch.status === "done" ? (workout.stretch.durationMinutes ?? 0) * 60 : 0,
+      other: 0
+    };
+    for (const entry of workout.freeLog?.entries ?? []) {
+      if (entry.type !== "strength" && Object.hasOwn(phaseLabels, entry.type)) time[entry.type] += entry.seconds;
+    }
     const workSets = workout.sets.filter(row => row.status === "completed" && row.kind === "work");
     return {
-      warmup, strength, cooldown, stretch, total: warmup + strength + cooldown + stretch,
+      ...time, total: Object.values(time).reduce((total, seconds) => total + seconds, 0),
       sets: workSets.length,
-      exercises: new Set(workSets.map(row => row.exerciseId)).size + freeExerciseNotes(workout).length
+      exercises: new Set(workSets.map(row => row.exerciseId)).size + freeExercises(workout).length
     };
   }
 
   globalThis.WorkoutModel = {
-    stagesFor, restoreDraft, workoutComment, recordFreeExercise, freeExerciseNotes, exerciseProgress, filterWorkouts, analyticsTotals,
+    stagesFor, restoreDraft, workoutComment, phaseLabels, recordFreeExercise, finishFreeExercises, freeExercises,
+    exerciseProgress, filterWorkouts, analyticsTotals,
     numericLoads, initialState, clone, newWorkout, activeProgram, programForWorkout, selectProgram, exercisePlan,
     makeSet, orderedSets, currentSet, canLogWarmup, isPending,
     recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary
