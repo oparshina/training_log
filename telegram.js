@@ -17,6 +17,11 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./offline.js").catch(() => {
+        // The diary remains usable in embedded clients without service worker support.
+      });
+    }
     if (connectTelegram()) return;
     document.querySelector("#telegram-sdk")?.addEventListener("load", connectTelegram, { once: true });
   }, { once: true });

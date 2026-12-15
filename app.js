@@ -45,14 +45,18 @@
   }
 
   const state = readState();
+  let cloud = null;
+  let cloudView = null;
   const defaultWorkoutFilters = { period: "week", program: "all" };
   const ui = { tab: "workout", workoutView: state.draft ? "live" : "home", error: "",
     historyId: null, progressId: "a01-hip-thrust", programId: "a",
     workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
 
-  function writeState(value, failureMessage = storageMessage) {
+  function writeState(value, failureMessage = storageMessage, transferred = false) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(value));
+      if (cloudView?.account) {
+        if (!cloud.store(value, transferred)) throw new Error("Account storage unavailable");
+      } else localStorage.setItem(storageKey, JSON.stringify(value));
       reportStorage("");
       return true;
     } catch {
@@ -64,6 +68,51 @@
   function persist() {
     if (state.draft) state.draft.updatedAt = Date.now();
     return writeState(state);
+  }
+
+  function switchJournal(value, switched = false) {
+    const previous = state.draft;
+    const draftChanged = switched || !cloud.same(previous, value.draft);
+    Object.assign(state, value);
+    if (switched || previous?.id !== value.draft?.id) {
+      ui.workoutView = state.draft ? "live" : "home";
+      ui.roundSettings = false;
+      ui.error = "";
+    }
+    if (switched || !state.history.some(workout => workout.id === ui.historyId)) {
+      ui.historyId = null;
+      ui.confirmHistoryDelete = false;
+    }
+    if (switched) {
+      ui.pendingRestore = null;
+      ui.backupMessage = "";
+    }
+    if (switched || ui.tab !== "settings" && (ui.workoutView !== "live" || ui.tab !== "workout" || draftChanged)) render(false);
+  }
+
+  function updateCloud(view, journal, switched) {
+    const previous = cloudView;
+    cloudView = view;
+    if (journal || switched) switchJournal(journal ?? readState(), switched);
+    const notice = document.querySelector("#cloud-notice");
+    const text = {
+      conflict: "Обнаружены разные версии тренировки. Выбери версию в настройках.",
+      unavailable: "Не удалось синхронизировать дневник. Локальная копия доступна.",
+      offline: "Нет интернета. Записи пока сохраняются на этом устройстве."
+    }[view.phase];
+    if (notice && notice.textContent !== (text ?? "")) {
+      notice.hidden = !text;
+      notice.textContent = text ?? "";
+    }
+    const panel = screen.querySelector("#cloud-account");
+    if (!panel) return;
+    const form = panel.querySelector("form");
+    if (form && view.phase === "guest") {
+      form.querySelector("button").disabled = view.authBusy;
+      panel.querySelector("[role=status]").textContent = view.authMessage;
+    } else if (switched || Object.keys(view).some(key => key !== "pending" && view[key] !== previous?.[key])) {
+      panel.innerHTML = cloudAccount();
+    }
   }
 
   const safe = value => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -639,28 +688,59 @@
   }
 
   function settings() {
-    const storage = isMiniApp ? "Записи хранятся локально на этом устройстве."
+    const storage = cloudView?.account && cloudView.ready ? "Резервная копия включает записи открытого аккаунта."
+      : isMiniApp ? "Записи хранятся локально на этом устройстве."
       : "Записи хранятся в этом браузере отдельно от будущего дневника в Telegram.";
     const last = state.settings.lastExportAt;
     const lastBackup = last == null ? "Резервная копия ещё не создавалась."
       : `Последняя копия · ${new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" }).format(last)}`;
     const restored = ui.pendingRestore;
     return `<div class="stack-lg">${head("Настройки", isMiniApp ? "" : "Локальный прототип")}
+      ${cloudView ? `<section id="cloud-account" class="panel stack">${cloudAccount()}</section>` : ""}
       <section class="panel stack"><h2>Данные</h2>
       <p class="muted">${storage}</p>
       <p class="muted">${lastBackup}</p>
       ${button("Сохранить резервную копию (JSON)", "export-backup", "primary full")}
       ${button("Восстановить из JSON", "import-backup", "full")}
       <input id="backup-file" type="file" accept=".json,application/json" hidden>
-      <p class="muted">Восстановление заменит текущий дневник и черновик содержимым файла.</p>
+      <p class="muted">${cloudView?.account ? "Из файла можно добавить записи или полностью заменить дневник. Замена синхронизируется на всех устройствах." : "Восстановление заменит текущий дневник и черновик содержимым файла."}</p>
       ${restored ? `<div class="stack">
         <p>В файле тренировок — ${restored.history.length}. ${restored.draft ? "В файле есть черновик." : ""}</p>
         <div class="row wrap">${button("Отмена", "cancel-restore")}
+          ${cloudView?.account ? button("Добавить записи", "merge-restore", "primary grow") : ""}
           ${button("Заменить дневник", "apply-restore", "danger grow")}</div>
       </div>` : ""}
       ${button("Выгрузить результаты для Excel (CSV)", "export-csv", "full")}
       ${ui.backupMessage ? `<p class="${ui.backupError ? "notice" : "muted"}" role="status">${safe(ui.backupMessage)}</p>` : ""}
       </section></div>`;
+  }
+
+  function cloudAccount() {
+    const view = cloudView;
+    const title = "<h2>Облачный дневник</h2>";
+    if (view.phase === "loading") return `${title}<p class="muted" role="status">Проверяем вход…</p>`;
+    if (!view.account) return `${title}<form class="stack" data-cloud-sign-in>
+      <label class="field">Почта<input type="email" name="email" autocomplete="username" autocapitalize="none" required></label>
+      <label class="field">Пароль<input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="button primary full" ${view.authBusy ? "disabled" : ""}>Войти</button>
+      <p class="muted" role="status">${safe(view.authMessage)}</p></form>`;
+    const labels = {
+      "other-tab": "Дневник открыт в другой вкладке этого браузера. Закрой её, чтобы продолжить здесь.",
+      pending: "Ожидает синхронизации.", syncing: "Синхронизация…", synced: "Сохранено в облаке.",
+      offline: "Нет интернета. Записи доступны на этом устройстве.",
+      unavailable: "Не удалось подключиться к облаку. Локальная копия доступна.",
+      storage: "Не удалось сохранить локальную копию.",
+      conflict: "Одни и те же записи изменились на двух устройствах. Выбери, какую версию сохранить."
+    };
+    const conflict = view.phase === "conflict" ? `<div class="stack">
+      ${button("Сохранить версию с этого устройства", "cloud-keep-local", "primary full")}
+      ${button("Сохранить облачную версию", "cloud-keep-cloud", "full")}</div>` : "";
+    const local = view.ready && !view.transferred ? readState() : null;
+    return `${title}<p>${safe(view.email)}</p><p class="muted" role="status">${safe(labels[view.phase])}</p>
+      ${view.authMessage ? `<p class="notice" role="status">${safe(view.authMessage)}</p>` : ""}${conflict}
+      ${local && (local.history.length || local.draft) ? button("Перенести записи с этого устройства", "cloud-transfer", "full") : ""}
+      <div class="row wrap">${button("Синхронизировать", "cloud-retry", "compact")}
+      ${button("Выйти", "cloud-sign-out", "compact", view.authBusy ? "disabled" : "")}</div>`;
   }
 
   function backupMessage(message, error = false) {
@@ -732,10 +812,11 @@
     }
   }
 
-  function applyRestore() {
-    const restored = ui.pendingRestore;
+  function applyRestore(add = false, transfer = false) {
+    const incoming = transfer ? readState() : ui.pendingRestore;
+    const restored = add && incoming ? cloud.combineBackup(state, incoming) : incoming;
     if (!restored) return;
-    if (!writeState(restored)) {
+    if (!writeState(restored, storageMessage, transfer)) {
       backupMessage("Не удалось записать копию в хранилище. Текущий дневник сохранён.", true);
       return;
     }
@@ -743,7 +824,8 @@
     ui.pendingRestore = null;
     ui.historyId = null;
     ui.roundSettings = false;
-    backupMessage(`Дневник восстановлен. Тренировок — ${restored.history.length}.${restored.draft ? " Черновик доступен на вкладке «Тренировка»." : ""}`);
+    const skipped = add && incoming.draft && !cloud.same(incoming.draft, restored.draft);
+    backupMessage(`${add ? "Записи добавлены." : "Дневник восстановлен."} Тренировок — ${restored.history.length}.${skipped ? " Черновик из копии пропущен, поскольку в дневнике уже есть этот сеанс или другой черновик." : restored.draft ? " Черновик доступен на вкладке «Тренировка»." : ""}`);
   }
 
   function liveScreen(w) {
@@ -792,6 +874,12 @@
   }
 
   function render(scroll = true) {
+    if ((cloudView?.account && !cloudView.ready) || cloudView?.phase === "loading") {
+      document.querySelector(".app").classList.remove("is-lifting");
+      screen.innerHTML = `<section id="cloud-account" class="panel stack">${cloudAccount()}</section>`;
+      dock.replaceChildren();
+      return;
+    }
     const workout = ui.workoutView === "blocked" ? blockedWorkout : home;
     const pages = { workout, diary, progress, analytics, program, settings };
     const w = ui.workoutView === "live" && ui.tab === "workout" ? state.draft : null;
@@ -1074,7 +1162,13 @@
     else if (action === "import-backup") {
       if (!ui.backupBusy) screen.querySelector("#backup-file").click();
     }
-    else if (action === "apply-restore") applyRestore();
+    else if (action === "apply-restore" || action === "merge-restore") applyRestore(action === "merge-restore");
+    else if (action === "cloud-transfer") applyRestore(true, true);
+    else if (action === "cloud-retry") cloud.retry();
+    else if (action === "cloud-keep-local" || action === "cloud-keep-cloud") cloud.resolve(action === "cloud-keep-cloud" ? "cloud" : "local");
+    else if (action === "cloud-sign-out") {
+      if (!cloudView.pending || window.confirm("На этом устройстве остались несинхронизированные записи. Они будут доступны после повторного входа здесь. Выйти?")) cloud.signOut();
+    }
     else if (action === "cancel-restore") {
       ui.pendingRestore = null;
       backupMessage("Восстановление отменено.");
@@ -1102,6 +1196,12 @@
     }
   });
   screen.addEventListener("submit", event => {
+    if (event.target.matches("[data-cloud-sign-in]")) {
+      event.preventDefault();
+      const { email, password } = event.target.elements;
+      cloud.signIn(email.value.trim(), password.value);
+      return;
+    }
     const id = event.target.dataset.strengthTime;
     if (!id) return;
     event.preventDefault();
@@ -1109,6 +1209,9 @@
     if (!w || !updateStrengthTime(w, event.target)) return;
     persist();
     render(false);
+  });
+  screen.addEventListener("focusout", event => {
+    if (event.target.matches("[data-path], [data-strength-time] input") && cloudView?.phase === "pending") cloud.retry();
   });
   screen.addEventListener("change", event => {
     const input = event.target;
@@ -1128,6 +1231,9 @@
     if (timer) timer.value = clock(model.strengthSeconds(w));
     if (rest && w.rest) rest.value = clock(Math.max(0, Math.floor((Date.now() - w.rest.startedAt) / 1000)));
   }, 1000);
+  cloud = globalThis.TrainingCloud?.start({ update: updateCloud, canApply: (local, merged) =>
+    cloud.same(local.draft, merged.draft) || !document.activeElement?.matches("[data-path], [data-strength-time] input") });
+  if (cloud) cloudView = { phase: "loading" };
   render();
   if (state.draft?.stage === "lifting") revealCurrentSet(state.draft);
 })();
