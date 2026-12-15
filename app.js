@@ -14,12 +14,8 @@
     ["progress", "Прогресс", "↗"], ["analytics", "Аналитика", "◔"], ["program", "Программа", "☷"]
   ];
   const stageNames = {
-    warmup: "Разминка", lifting: "Силовая часть", rating: "Оценки",
+    warmup: "Разминка", lifting: "Силовая часть", rating: "Комментарий",
     cooldown: "Заминка и растяжка", review: "Итог"
-  };
-  const ratings = {
-    difficulty: ["Очень легко", "Легко", "Умеренно", "Тяжело", "Очень тяжело"],
-    wellbeing: ["Плохое", "Не очень хорошее", "Нормальное", "Хорошее", "Отличное"]
   };
 
   function reportStorage(message) {
@@ -331,14 +327,6 @@
       </section>`).join("")}`;
   }
 
-  function rating(w) {
-    const form = w.assessmentDraft;
-    return `${head("Оценка тренировки", "Подтверди обе оценки, чтобы они попали в итог.")}
-      ${Object.entries(ratings).map(([fieldName, values]) => `<fieldset class="stack"><legend>${fieldName === "difficulty" ? "Сложность" : "Самочувствие"}</legend>
-      ${values.map((text, i) => choice(`assessmentDraft.${fieldName}`, String(i + 1), `${i + 1} · ${text}`, String(form[fieldName]))).join("")}</fieldset>`).join("")}
-      ${note("assessmentDraft.note", form.note, "Комментарий о тренировке")}`;
-  }
-
   function recovery(w) {
     const phases = [["cooldown", "Заминка"], ["stretch", "Растяжка"]];
     return `${head("Заминка и растяжка")}${phases.map(([phase, label]) => {
@@ -396,7 +384,7 @@
     const free = w.freeLog;
     const freeNotes = model.freeExerciseNotes(w);
     const notes = [
-      ["Разминка", w.warmup.note], ["Оценка", w.assessment?.note],
+      ["Разминка", w.warmup.note], ["Комментарий о тренировке", model.workoutComment(w)],
       ["Заминка", w.cooldown.note], ["Растяжка", w.stretch.note]
     ].filter(([, value]) => value);
     return `${head(editable ? "Итог тренировки" : safe(w.title), `${safe(w.title)} · ${sheetDate(w.date)}`)}
@@ -409,8 +397,8 @@
           <div class="total"><dt>Всего</dt><dd>${duration(sum.total)}</dd></div>
           ${free && !sum.sets ? `<div><dt>Записано упражнений</dt><dd>${sum.exercises}</dd></div>`
             : `<div><dt>Упражнения / рабочие подходы</dt><dd>${sum.exercises} / ${sum.sets}</dd></div>`}
-          <div><dt>Сложность</dt><dd>${w.assessment?.difficulty ?? "—"}</dd></div>
-          <div><dt>Самочувствие</dt><dd>${w.assessment?.wellbeing ?? "—"}</dd></div>
+          ${!editable && w.assessment ? `<div><dt>Сложность</dt><dd>${safe(w.assessment.difficulty)}</dd></div>
+          <div><dt>Самочувствие</dt><dd>${safe(w.assessment.wellbeing)}</dd></div>` : ""}
         </dl>
         ${notes.map(([label, value]) => `<div><h3>${label}</h3><p class="muted long-text">${safe(value)}</p></div>`).join("")}
       </section>
@@ -903,7 +891,8 @@
   }
 
   function liveScreen(w) {
-    const content = { warmup, lifting, rating, cooldown: recovery, review: w => review(w, true) };
+    if (w.stage === "rating") return note("assessmentDraft.note", w.assessmentDraft.note, "Комментарий о тренировке");
+    const content = { warmup, lifting, cooldown: recovery, review: w => review(w, true) };
     const stages = model.stagesFor(w);
     const currentStage = stages.indexOf(w.stage);
     const loggingFree = w.freeLog && w.stage === "lifting";
@@ -929,7 +918,7 @@
       return `<div class="actions">${button("К упражнению", "picker-close", "primary")}</div>`;
     }
     let action = { warmup: ["Начать силовую часть", "start-lifting"], lifting: ["Завершить", "finish-strength"],
-      rating: ["Подтвердить оценки", "apply-ratings"], cooldown: ["К итогу", "next"],
+      rating: ["Далее", "next"], cooldown: ["К итогу", "next"],
       review: ["Сохранить тренировку", "save"] }[w.stage];
     const row = w.stage === "lifting" ? model.currentSet(w) : null;
     const isCircuit = row?.round !== null && row?.round !== undefined;
@@ -941,8 +930,7 @@
     } else if (row && !isCircuit && row.status !== "skipped" && (more || w.currentId)) {
       action = ["Записать и дальше", "record-straight"];
     }
-    return `<div class="actions">${w.stage === "rating" ? button("← Назад", "back-to-lifting") : ""}
-      ${button(...action, "primary")}
+    return `<div class="actions">${button(...action, "primary")}
       ${row && !w.rest && more && action[1] !== "finish-strength" ? button("Завершить", "finish-strength", "compact", 'aria-label="Завершить силовую часть"') : ""}
       </div>`;
   }
@@ -1002,7 +990,7 @@
 
   function finishStrength(w) {
     const pending = w.sets.filter(row => row.kind === "work" && row.status === "pending").length;
-    if (pending && !window.confirm(`Осталось незаписанных рабочих подходов: ${pending}. Перейти к оценкам?`)) return;
+    if (pending && !window.confirm(`Осталось незаписанных рабочих подходов: ${pending}. Завершить силовую часть?`)) return;
     model.stopStrength(w);
     w.rest = null;
     w.stage = "rating";
@@ -1147,8 +1135,7 @@
           if (!w.strength.intervals.length) model.startStrength(w);
           w.stage = "lifting";
         }
-      } else if (action === "back-to-lifting" && w.stage === "rating") w.stage = "lifting";
-      else if (action === "edit-stage" && model.stagesFor(w).includes(id)) w.stage = id;
+      } else if (action === "edit-stage" && model.stagesFor(w).includes(id)) w.stage = id;
       else if (w.freeLog && w.stage === "lifting" && action === "record-free") model.recordFreeExercise(w);
       else if (w.freeLog && w.stage === "lifting" && action === "finish-free") {
         model.stopStrength(w);
@@ -1205,12 +1192,9 @@
       else if (action === "round-less" || action === "round-more") {
         const count = block.rounds + (action === "round-less" ? -1 : 1);
         if (model.changeRounds(w, block, count) !== null) ui.error = "Выбери от 1 до 6 кругов, сохранив уже записанные.";
-      } else if (action === "apply-ratings") {
-        if (!w.assessmentDraft.difficulty || !w.assessmentDraft.wellbeing) ui.error = "Выбери сложность и самочувствие.";
-        else {
-          w.assessment = model.clone(w.assessmentDraft);
-          w.stage = w.freeLog ? "review" : "cooldown";
-        }
+      } else if (action === "next" && w.stage === "rating") {
+        if (w.assessment) w.assessment.note = w.assessmentDraft.note;
+        w.stage = w.freeLog ? "review" : "cooldown";
       } else if (action === "next" && w.stage === "cooldown") {
         ui.error = validatePhase(w.cooldown, "заминки") || validatePhase(w.stretch, "растяжки");
         if (!ui.error) w.stage = "review";
@@ -1235,7 +1219,7 @@
       || (action === "record-straight" && sameExercise);
     render(!locallyUpdated);
     if (!ui.error && ui.workoutView === "live" && w?.stage === "lifting" &&
-      (action === "back-to-lifting" || (action === "record-straight" && sameExercise) ||
+      ((action === "record-straight" && sameExercise) ||
         (action === "add-warmup" && !model.currentSet(w)?.round))) {
       revealCurrentSet(w);
     }
@@ -1247,8 +1231,7 @@
     const parts = path.split(".");
     const key = parts.pop();
     const target = parts.reduce((value, part) => value[part], state.draft);
-    const typed = input.type === "number" ? (Number.isNaN(input.valueAsNumber) ? null : input.valueAsNumber)
-      : path.startsWith("assessmentDraft.") && input.type === "radio" ? Number(input.value) : input.value;
+    const typed = input.type === "number" ? (Number.isNaN(input.valueAsNumber) ? null : input.valueAsNumber) : input.value;
     target[key] = typed;
     if (path === "warmup.status") {
       if (typed === "rowing") { target.activity = "Гребля"; target.durationMinutes = 5; }
@@ -1324,7 +1307,7 @@
     else if (input.id === "backup-file") readBackupFile(input);
     else if (input.dataset.path && input.type === "radio") {
       bindInput(input);
-      if (!input.dataset.path.startsWith("assessmentDraft.")) render(false);
+      render(false);
     }
   });
   window.addEventListener("resize", drawProgressChart);

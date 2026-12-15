@@ -147,7 +147,7 @@
       items, sets: [], currentId: null, rest: null,
       warmup: { status: "rowing", activity: "Гребля", durationMinutes: 5, note: "" },
       strength: { intervals: [], manualSeconds: null },
-      assessmentDraft: { difficulty: 3, wellbeing: 3, note: "" },
+      assessmentDraft: { difficulty: null, wellbeing: null, note: "" },
       assessment: null, cooldown: emptyStage(), stretch: emptyStage()
     };
     for (const block of workout.blocks) {
@@ -170,8 +170,6 @@
   }
 
   function restoreDraft(workout, now = Date.now()) {
-    workout.assessmentDraft.difficulty ??= 3;
-    workout.assessmentDraft.wellbeing ??= 3;
     workout.cooldown.status ??= "skipped";
     workout.stretch.status ??= "skipped";
     if (workout.programId === "free") {
@@ -186,6 +184,10 @@
       workout.stage = "cooldown";
     }
     return workout;
+  }
+
+  function workoutComment(workout) {
+    return workout.assessment?.note ?? workout.assessmentDraft?.note ?? "";
   }
 
   function recordFreeExercise(workout) {
@@ -328,7 +330,7 @@
   }
 
   globalThis.WorkoutModel = {
-    stagesFor, restoreDraft, recordFreeExercise, freeExerciseNotes, exerciseProgress, filterWorkouts, analyticsTotals,
+    stagesFor, restoreDraft, workoutComment, recordFreeExercise, freeExerciseNotes, exerciseProgress, filterWorkouts, analyticsTotals,
     numericLoads, initialState, clone, newWorkout, activeProgram, programForWorkout, selectProgram, exercisePlan,
     makeSet, orderedSets, currentSet, canLogWarmup, isPending,
     recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary

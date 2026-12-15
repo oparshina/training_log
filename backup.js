@@ -170,7 +170,7 @@
       const time = model.summary(w);
       const common = [w.id, w.date, w.title];
       const totals = [time.warmup, time.strength, time.cooldown, time.stretch, time.total,
-        w.assessment?.difficulty, w.assessment?.wellbeing, w.assessment?.note, w.warmup.note, w.cooldown.note, w.stretch.note];
+        w.assessment?.difficulty, w.assessment?.wellbeing, model.workoutComment(w), w.warmup.note, w.cooldown.note, w.stretch.note];
       const entries = w.sets.filter(set => set.status === "completed").sort((a, b) => a.sequence - b.sequence);
       for (const set of entries) {
         const item = w.items[set.exerciseId];
