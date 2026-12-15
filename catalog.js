@@ -465,12 +465,25 @@ globalThis.TrainingCatalog = {
     "triceps": "Трицепсы",
     "abs": "Мышцы живота"
   },
+  "defaultProgramId": "training-ab",
+  "trainingPrograms": {
+    "training-ab": {
+      "id": "training-ab",
+      "title": "Программа А и Б",
+      "workoutIds": [
+        "a",
+        "b"
+      ]
+    }
+  },
   "programs": {
     "a": {
       "id": "a",
       "revision": 1,
       "title": "Тренировка А",
       "focus": "Ягодицы и горизонтальная тяга",
+      "structure": "силовой блок и 2 трисета",
+      "overview": "training-a-portrait.png",
       "blocks": [
         {
           "id": "strength",
@@ -508,6 +521,8 @@ globalThis.TrainingCatalog = {
       "revision": 1,
       "title": "Тренировка Б",
       "focus": "Задняя поверхность бедра и вертикальная тяга",
+      "structure": "силовой блок и 2 трисета",
+      "overview": "training-b-portrait.png",
       "blocks": [
         {
           "id": "strength",

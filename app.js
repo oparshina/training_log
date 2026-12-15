@@ -1,5 +1,5 @@
 (() => {
-  const { exercises, programs, loadLabels, muscleGroups } = globalThis.TrainingCatalog;
+  const { exercises, programs: workoutPlans, trainingPrograms, defaultProgramId, loadLabels, muscleGroups } = globalThis.TrainingCatalog;
   const model = globalThis.WorkoutModel;
   const backup = globalThis.TrainingBackup;
   const screen = document.querySelector("#screen");
@@ -34,6 +34,7 @@
       const state = JSON.parse(found);
       if (state.schemaVersion === 1 && Array.isArray(state.history)) {
         state.settings ??= { lastExportAt: null };
+        state.programSelection ??= null;
         if (state.draft) model.restoreDraft(state.draft);
         return state;
       }
@@ -47,9 +48,9 @@
   const state = readState();
   let cloud = null;
   let cloudView = null;
-  const defaultWorkoutFilters = { period: "week", program: "all" };
+  const defaultWorkoutFilters = { period: "week", program: "all", collection: "all" };
   const ui = { tab: "workout", workoutView: state.draft ? "live" : "home", error: "",
-    historyId: null, progressId: "a01-hip-thrust", programId: "a",
+    historyId: null, progressId: "a01-hip-thrust", viewedProgramId: null, viewedWorkoutId: null,
     workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
 
   function writeState(value, failureMessage = storageMessage, transferred = false) {
@@ -86,6 +87,9 @@
     if (switched) {
       ui.pendingRestore = null;
       ui.backupMessage = "";
+      ui.viewedProgramId = null;
+      ui.viewedWorkoutId = null;
+      for (const tab of Object.keys(ui.workoutFilters)) ui.workoutFilters[tab] = { ...defaultWorkoutFilters };
     }
     if (switched || ui.tab !== "settings" && (ui.workoutView !== "live" || ui.tab !== "workout" || draftChanged)) render(false);
   }
@@ -96,7 +100,7 @@
     if (journal || switched) switchJournal(journal ?? readState(), switched);
     const notice = document.querySelector("#cloud-notice");
     const text = {
-      conflict: "Обнаружены разные версии тренировки. Выбери версию в настройках.",
+      conflict: "Есть несовпадающие изменения. Выбери версию в настройках.",
       unavailable: "Не удалось синхронизировать дневник. Локальная копия доступна.",
       offline: "Нет интернета. Записи пока сохраняются на этом устройстве."
     }[view.phase];
@@ -159,10 +163,14 @@
   }
 
   function home() {
-    const choices = Object.values(programs).map(program => {
+    const active = model.activeProgram(state.programSelection);
+    const choices = active.workoutIds.map(id => workoutPlans[id]).map(program => {
       const item = exercises[program.blocks[0].exerciseIds[0]];
-      return `<button type="button" class="program-card ${program.id}" data-action="start" data-id="${program.id}">
-        <span><strong>${program.title}</strong><small>${program.focus}</small><small>8 упражнений · силовой блок и 2 трисета</small></span>
+      const count = program.blocks.flatMap(block => block.exerciseIds).length;
+      const countLabel = { one: "упражнение", few: "упражнения", many: "упражнений" }[new Intl.PluralRules("ru").select(count)];
+      const details = [count + " " + countLabel, program.structure].filter(Boolean).map(safe).join(" · ");
+      return `<button type="button" class="program-card ${safe(program.id)}" data-action="start" data-id="${safe(program.id)}">
+        <span><strong>${safe(program.title)}</strong><small>${safe(program.focus)}</small><small>${details}</small></span>
         ${art(item, 112, 82)}</button>`;
     }).join("");
     const draft = state.draft;
@@ -175,7 +183,7 @@
       </div>
       </section>` : "";
     return `<div class="stack-lg">${head("Тренировка", "Выбери программу и запиши подходы по ходу занятия.")}
-      ${resume}<section class="stack"><h2 class="section-title">Выбор программы</h2>${choices}
+      ${resume}<section class="stack"><h2 class="section-title">${safe(active.title)}</h2>${choices}
       ${button("Свободная тренировка", "start", "full", 'data-id="free"')}</section></div>`;
   }
 
@@ -456,30 +464,56 @@
   }
 
   function diaryResults() {
-    const workouts = model.filterWorkouts(state.history, ui.workoutFilters.diary);
+    const workouts = model.filterWorkouts(state.history, resolvedWorkoutFilters(ui.workoutFilters.diary));
     if (!workouts.length) {
       const message = state.history.length ? "По выбранным фильтрам тренировок нет."
         : "Здесь появится итог после сохранения первой тренировки.";
       return `<p class="panel muted">${message}</p>`;
     }
-    return `<section class="stack">${workouts.reverse().map(w =>
-      button(`<span>${safe(w.title)}<br><small>${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>`,
-        "history-open", "full", `data-id="${w.id}"`)).join("")}</section>`;
+    const showProgram = usedPrograms().length > 1 && ui.workoutFilters.diary.collection === "all";
+    return `<section class="stack">${workouts.reverse().map(w => {
+      const owner = showProgram ? trainingPrograms[model.programForWorkout(w.programId)] : null;
+      return button(`<span>${safe(w.title)}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>`,
+        "history-open", "full", `data-id="${safe(w.id)}"`);
+    }).join("")}</section>`;
   }
 
   function program() {
-    const entry = programs[ui.programId];
-    return `<div class="stack-lg">${head("Программа", "Утверждённый план тренировок.")}
-      <div class="row">${Object.values(programs).map(p => button(p.title, "show-program", p.id === entry.id ? "primary grow" : "grow", `data-id="${p.id}"`)).join("")}</div>
-      ${button("Открыть общую памятку", "overview", "full", `data-id="${entry.id}"`)}
+    const active = model.activeProgram(state.programSelection);
+    const viewed = trainingPrograms[ui.viewedProgramId] ?? active;
+    const used = usedPrograms();
+    const archived = used.filter(program => program.id !== active.id);
+    const available = Object.values(trainingPrograms).filter(program => !used.includes(program));
+    const entry = workoutPlans[viewed.workoutIds.includes(ui.viewedWorkoutId) ? ui.viewedWorkoutId : viewed.workoutIds[0]];
+    const status = viewed === active ? "Активная" : used.includes(viewed) ? "В архиве" : "Новая";
+    const links = collections => collections.map(item => button(safe(item.title), "view-program", "full",
+      `data-id="${safe(item.id)}" aria-current="${item === viewed ? "true" : "false"}"`)).join("");
+    return `<div class="stack-lg">${head("Программа")}
+      <section class="panel stack">
+        ${viewed !== active ? button("← К активной программе", "view-active-program", "ghost") : ""}
+        <div class="spread wrap"><h2>${safe(viewed.title)}</h2><span class="pill">${status}</span></div>
+        <div class="row wrap">${viewed !== active ? button("Сделать активной", "activate-program", "primary", `data-id="${safe(viewed.id)}"`) : ""}
+        ${used.includes(viewed) ? button("Статистика программы", "program-analytics", "compact", `data-id="${safe(viewed.id)}"`) : ""}</div>
+      </section>
+      <div class="row wrap">${viewed.workoutIds.map(id => workoutPlans[id]).map(p => button(safe(p.title), "show-program", p === entry ? "primary grow" : "grow", `data-id="${safe(p.id)}" aria-pressed="${p === entry}"`)).join("")}</div>
+      ${entry.overview ? button("Открыть общую памятку", "overview", "full", `data-id="${safe(entry.id)}"`) : ""}
       ${muscleChart(entry)}
-      ${entry.blocks.map(block => `<section class="panel stack"><h2>${block.title}</h2>
+      ${entry.blocks.map(block => `<section class="panel stack"><h2>${safe(block.title)}</h2>
         ${block.exerciseIds.map(id => {
-          const item = exercises[id];
-          return `<button type="button" class="button" data-action="technique" data-id="${id}">
-            <span>${item.title}<br><small>3 × ${item.reps.min}–${item.reps.max}${item.unilateral ? " на ногу" : ""}</small></span>
+          const item = model.exercisePlan(entry, id);
+          const repeats = item.reps.min === item.reps.max ? item.reps.min : `${item.reps.min}–${item.reps.max}`;
+          return `<button type="button" class="button" data-action="technique" data-id="${safe(id)}">
+            <span>${safe(item.title)}<br><small>${block.mode === "triset" ? block.rounds ?? 3 : item.plannedSets} × ${repeats}${item.unilateral ? " на сторону" : ""}</small></span>
           </button>`;
-        }).join("")}</section>`).join("")}</div>`;
+        }).join("")}</section>`).join("")}
+      ${available.length ? `<section class="panel stack"><h2>Доступные программы</h2>${links(available)}</section>` : ""}
+      <section class="panel stack"><h2>Архив программ</h2>${archived.length ? links(archived) : '<p class="muted">Архив пока пуст.</p>'}</section></div>`;
+  }
+
+  function usedPrograms() {
+    const ids = new Set([defaultProgramId, model.activeProgram(state.programSelection).id,
+      ...(state.programSelection?.usedIds ?? []), ...state.history.map(workout => model.programForWorkout(workout.programId))]);
+    return Object.values(trainingPrograms).filter(program => ids.has(program.id));
   }
 
   function muscleChart(program) {
@@ -506,11 +540,12 @@
     });
     const metric = value => value === null ? "—" : numberText(value);
     const item = exercises[ui.progressId];
-    const weightHint = item.load.kind === "per_dumbbell" ? " Вес одной гантели в кг." : "";
+    const onlyDumbbell = rows.length ? rows.every(({ stats }) => stats.loadKind === "per_dumbbell") : item.load.kind === "per_dumbbell";
+    const weightHint = onlyDumbbell ? " Вес одной гантели в кг." : "";
     return `<div class="stack-lg">${head("Прогресс", `Средние значения по рабочим подходам.${weightHint}`)}
       <label class="field">Упражнение<select id="progress-exercise">${Object.values(exercises).map(item =>
         `<option value="${item.id}" ${ui.progressId === item.id ? "selected" : ""}>${item.title}</option>`).join("")}</select></label>
-      ${progressChart(rows, item)}
+      ${progressCharts(rows, item)}
       <div class="stack">${rows.length ? rows.map(({ w, stats }) => {
         const reps = stats.unilateral ? `Л ${metric(stats.left)} · П ${metric(stats.right)}` : metric(stats.reps);
         const weight = stats.kg === null ? "—" : `${metric(stats.kg)} кг`;
@@ -524,7 +559,21 @@
       }).join("") : '<p class="panel muted">Записанных подходов по этому упражнению ещё нет.</p>'}</div></div>`;
   }
 
-  function progressChart(rows, item) {
+  function progressCharts(rows, item) {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = `${row.stats.loadKind}:${row.stats.unilateral}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    if (!groups.size) return progressChart([], item);
+    return [...groups.values()].map(group => {
+      const { loadKind, unilateral } = group[0].stats;
+      return progressChart(group, { load: { kind: loadKind }, unilateral }, groups.size > 1);
+    }).join("");
+  }
+
+  function progressChart(rows, item, showMeasure = false) {
     const weighted = model.numericLoads.includes(item.load.kind);
     const fields = weighted ? ["kg"] : item.unilateral ? ["left", "right"] : ["reps"];
     const points = rows.filter(({ stats }) => fields.some(field => Number.isFinite(stats[field])))
@@ -538,12 +587,14 @@
       ? `<canvas class="progress-plot" role="img" aria-label="${label}. Значения по тренировкам приведены ниже."
           data-progress-chart="${safe(JSON.stringify({ points, weighted, seriesCount: fields.length }))}"></canvas>${legend}`
       : `<p class="muted">${empty}</p>`;
-    return `<figure class="panel stack"><figcaption><h2>${title}</h2></figcaption>${content}</figure>`;
+    return `<figure class="panel stack"><figcaption><h2>${title}</h2>${showMeasure ? `<p class="muted">${safe(loadLabels[item.load.kind])}${item.unilateral ? " · на сторону" : ""}</p>` : ""}</figcaption>${content}</figure>`;
   }
 
   function drawProgressChart() {
-    const canvas = screen.querySelector("[data-progress-chart]");
-    if (!canvas) return;
+    for (const canvas of screen.querySelectorAll("[data-progress-chart]")) drawChart(canvas);
+  }
+
+  function drawChart(canvas) {
     const context = canvas.getContext("2d");
     if (!context) return;
 
@@ -624,16 +675,30 @@
 
   function workoutFilters(selection) {
     const periods = [["week", "Эта неделя"], ["month", "Этот месяц"], ["year", "Этот год"], ["all", "Всё время"]];
-    const trainingTypes = [["all", "Общее"], ...Object.values(programs).map(p => [p.id, p.title])];
-    const filters = [
-      ["period", "Период", periods],
-      ["program", "Тренировка", trainingTypes]
-    ];
+    const used = usedPrograms();
+    const active = model.activeProgram(state.programSelection);
+    const collections = [["all", "Все программы"], ["active", "Активная"], ...used.filter(item => item !== active)
+      .map(item => [item.id, item.title])];
+    const resolved = resolvedWorkoutFilters(selection);
+    const selected = trainingPrograms[resolved.collection];
+    const filters = [["period", "Период", periods]];
+    if (used.length > 1 || selection.collection !== "all") filters.push(["collection", "Программа", collections]);
+    const training = selected ?? (used.length === 1 ? used[0] : null);
+    if (training) filters.push(["program", "Тренировка", [["all", "Общее"],
+      ...training.workoutIds.map(id => [id, workoutPlans[id].title])]]);
     return `<div class="stack">${filters.map(([key, label, options]) => `<div class="workout-filter-row"
       role="group" aria-label="${label}" data-workout-filter="${key}">
-        ${options.map(([value, name]) => button(name, "workout-filter", "",
-          `data-id="${value}" aria-pressed="${selection[key] === value}"`)).join("")}
+        ${options.map(([value, name]) => button(safe(name), "workout-filter", "",
+          `data-id="${safe(value)}" aria-pressed="${(key === "program" ? resolved[key] : selection[key]) === value}"`)).join("")}
       </div>`).join("")}</div>`;
+  }
+
+  function resolvedWorkoutFilters(selection) {
+    const collection = selection.collection === "active" ? model.activeProgram(state.programSelection).id : selection.collection;
+    const selected = trainingPrograms[collection];
+    const workoutId = selection.program;
+    const validWorkout = selected ? selected.workoutIds.includes(workoutId) : usedPrograms().length === 1;
+    return { ...selection, collection, program: validWorkout ? workoutId : "all" };
   }
 
   function analytics() {
@@ -644,7 +709,7 @@
   }
 
   function analyticsResults() {
-    const { count, seconds, timeByPhase } = model.analyticsTotals(state.history, ui.workoutFilters.analytics);
+    const { count, seconds, timeByPhase } = model.analyticsTotals(state.history, resolvedWorkoutFilters(ui.workoutFilters.analytics));
     return `<div class="stack">
       <dl class="panel summary"><div><dt>Тренировки</dt><dd>${count}</dd></div>
       <div><dt>Общее время</dt><dd>${duration(seconds)}</dd></div></dl>
@@ -680,7 +745,14 @@
 
   function selectWorkoutFilter(control) {
     const group = control.closest("[data-workout-filter]");
-    ui.workoutFilters[ui.tab][group.dataset.workoutFilter] = control.dataset.id;
+    const selection = ui.workoutFilters[ui.tab];
+    selection[group.dataset.workoutFilter] = control.dataset.id;
+    if (group.dataset.workoutFilter === "collection") {
+      selection.program = "all";
+      render(false);
+      screen.querySelector('[data-workout-filter="collection"] [aria-pressed="true"]')?.focus();
+      return;
+    }
     for (const choice of group.querySelectorAll("button")) {
       choice.setAttribute("aria-pressed", String(choice === control));
     }
@@ -730,7 +802,7 @@
       offline: "Нет интернета. Записи доступны на этом устройстве.",
       unavailable: "Не удалось подключиться к облаку. Локальная копия доступна.",
       storage: "Не удалось сохранить локальную копию.",
-      conflict: "Одни и те же записи изменились на двух устройствах. Выбери, какую версию сохранить."
+      conflict: "На двух устройствах изменились одни и те же записи или выбор программы. Выбери, какую версию сохранить."
     };
     const conflict = view.phase === "conflict" ? `<div class="stack">
       ${button("Сохранить версию с этого устройства", "cloud-keep-local", "primary full")}
@@ -814,7 +886,9 @@
 
   function applyRestore(add = false, transfer = false) {
     const incoming = transfer ? readState() : ui.pendingRestore;
-    const restored = add && incoming ? cloud.combineBackup(state, incoming) : incoming;
+    const restored = add && incoming ? cloud.combineBackup(state, incoming) : incoming && {
+      ...incoming, programSelection: incoming.programSelection ?? state.programSelection
+    };
     if (!restored) return;
     if (!writeState(restored, storageMessage, transfer)) {
       backupMessage("Не удалось записать копию в хранилище. Текущий дневник сохранён.", true);
@@ -897,11 +971,16 @@
     ui.workoutView = "home";
     ui.historyId = null;
     ui.confirmHistoryDelete = false;
+    if (tab === "program") {
+      ui.viewedProgramId = null;
+      ui.viewedWorkoutId = null;
+    }
     ui.error = "";
     render();
   }
 
   function startWorkout(programId) {
+    if (programId !== "free" && !model.activeProgram(state.programSelection).workoutIds.includes(programId)) return;
     if (state.draft) {
       ui.workoutView = "blocked";
     } else {
@@ -957,9 +1036,35 @@
   }
 
   function showOverview(id) {
-    const program = programs[id];
-    const title = `Общая памятка · ${program.title}`;
-    showImage(title, `training-${program.id}-portrait.png`, title);
+    const plan = workoutPlans[id];
+    if (!plan?.overview) return;
+    const title = `Общая памятка · ${plan.title}`;
+    showImage(title, plan.overview, title);
+  }
+
+  function handleProgramAction(action, id) {
+    if (ui.tab !== "program") return;
+    if (action === "show-program") {
+      ui.viewedWorkoutId = id;
+      render(false);
+      screen.querySelector('[data-action="show-program"][aria-pressed="true"]')?.focus();
+      return;
+    }
+    if (action === "activate-program") {
+      const programSelection = model.selectProgram(state.programSelection, id);
+      if (!writeState({ ...state, programSelection }, "Не удалось сохранить выбор программы.")) return;
+      state.programSelection = programSelection;
+    }
+    if (action === "program-analytics") {
+      openTab("analytics");
+      ui.workoutFilters.analytics = { ...defaultWorkoutFilters, period: "all",
+        collection: id === model.activeProgram(state.programSelection).id ? "active" : id };
+      render(false);
+      return;
+    }
+    ui.viewedProgramId = action === "view-program" ? id : null;
+    ui.viewedWorkoutId = null;
+    render();
   }
 
   function deleteSavedWorkout() {
@@ -1032,7 +1137,6 @@
       ui.historyId = action === "history-open" ? id : null;
       ui.confirmHistoryDelete = false;
     }
-    else if (action === "show-program") ui.programId = id;
     else if (w && ui.workoutView === "live") {
       const active = model.currentSet(w);
       const block = w.blocks.find(block => block.id === active?.blockId);
@@ -1174,6 +1278,7 @@
       backupMessage("Восстановление отменено.");
     }
     else if (action === "workout-filter") selectWorkoutFilter(trigger);
+    else if (["show-program", "view-program", "view-active-program", "activate-program", "program-analytics"].includes(action)) handleProgramAction(action, id);
     else if (action === "technique") showTechnique(id);
     else if (action === "overview") showOverview(id);
     else if (action === "request-history-delete" || action === "cancel-history-delete") {

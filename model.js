@@ -1,5 +1,5 @@
 (() => {
-  const { exercises, programs } = globalThis.TrainingCatalog;
+  const { exercises, programs: workoutPlans, trainingPrograms, defaultProgramId } = globalThis.TrainingCatalog;
   const stages = ["warmup", "lifting", "rating", "cooldown", "review"];
   const freeStages = ["lifting", "rating", "review"];
   const numericLoads = ["machine_extra", "machine_stack", "per_dumbbell", "total"];
@@ -8,7 +8,31 @@
   const clone = value => JSON.parse(JSON.stringify(value));
 
   function initialState() {
-    return { schemaVersion: 1, draft: null, history: [], settings: { lastExportAt: null } };
+    return { schemaVersion: 1, draft: null, history: [], programSelection: null, settings: { lastExportAt: null } };
+  }
+
+  const programByWorkout = Object.fromEntries(Object.values(trainingPrograms)
+    .flatMap(program => program.workoutIds.map(id => [id, program.id])));
+
+  function programForWorkout(workoutId) {
+    return Object.hasOwn(programByWorkout, workoutId) ? programByWorkout[workoutId] : null;
+  }
+
+  function activeProgram(selection) {
+    return Object.hasOwn(trainingPrograms, selection?.activeId) ? trainingPrograms[selection.activeId] : trainingPrograms[defaultProgramId];
+  }
+
+  function selectProgram(selection, programId) {
+    if (!Object.hasOwn(trainingPrograms, programId)) return selection;
+    return { activeId: programId,
+      usedIds: [...new Set([defaultProgramId, ...(selection?.usedIds ?? []), selection?.activeId ?? defaultProgramId, programId])].sort() };
+  }
+
+  function exercisePlan(plan, exerciseId) {
+    const item = exercises[exerciseId];
+    const preset = plan.prescriptions?.[exerciseId];
+    return { ...item, plannedSets: preset?.plannedSets ?? 3, reps: preset?.reps ?? item.reps,
+      load: { ...item.load, ...preset?.load } };
   }
 
   function localDay(timestamp) {
@@ -34,10 +58,11 @@
     return null;
   }
 
-  function filterWorkouts(history, { period, program }, now = Date.now()) {
+  function filterWorkouts(history, { period, program, collection = "all" }, now = Date.now()) {
     const range = calendarRange(period, now);
     return history.filter(workout =>
       (program === "all" || workout.programId === program) &&
+      (collection === "all" || programForWorkout(workout.programId) === collection) &&
       (!range || (workout.date >= range[0] && workout.date < range[1])));
   }
 
@@ -53,8 +78,12 @@
     return { count: workouts.length, seconds, timeByPhase };
   }
 
-  function previousResults(history, exerciseId) {
-    for (const workout of history.slice().reverse()) {
+  function previousResults(history, exerciseId, loadKind, unilateral) {
+    const recent = history.filter(workout => {
+      const item = workout.items[exerciseId];
+      return item?.load.kind === loadKind && item.unilateral === unilateral;
+    }).sort((a, b) => b.completedAt - a.completedAt);
+    for (const workout of recent) {
       const entries = recordedWorkSets(workout, exerciseId)
         .sort((a, b) => a.sequence - b.sequence);
       if (entries.length) return entries.map(row => row.result);
@@ -71,13 +100,13 @@
     const sets = recordedWorkSets(workout, exerciseId);
     if (!sets.length) return null;
 
-    const { unilateral } = workout.items[exerciseId];
+    const { unilateral, load } = workout.items[exerciseId];
     const average = key => {
       const values = sets.map(({ result }) => result[key]).filter(Number.isFinite);
       return values.length ? values.reduce((total, value) => total + value, 0) / values.length : null;
     };
     return {
-      setCount: sets.length, kg: average("kg"), unilateral,
+      setCount: sets.length, kg: average("kg"), unilateral, loadKind: load.kind,
       reps: unilateral ? null : average("reps"),
       left: unilateral ? average("left") : null,
       right: unilateral ? average("right") : null
@@ -101,20 +130,20 @@
   }
 
   function newWorkout(programId, history, now = Date.now()) {
-    const planned = programs[programId] ?? {
+    const planned = workoutPlans[programId] ?? {
       id: "free", revision: 1, title: "Свободная тренировка", blocks: []
     };
     const plan = clone(planned);
     const items = Object.fromEntries(plan.blocks.flatMap(block => block.exerciseIds.map(exerciseId => {
-      const { id, title, reps, load, unilateral } = exercises[exerciseId];
+      const { id, title, reps, load, unilateral, plannedSets } = exercisePlan(plan, exerciseId);
       return [id, { exerciseId: id, title, reps: clone(reps), load: clone(load), unilateral,
-        plannedSets: 3, previous: previousResults(history, id) }];
+        plannedSets, previous: previousResults(history, id, load.kind, unilateral) }];
     })));
     const workout = {
       id: id(), date: localDay(now), createdAt: now, updatedAt: now, completedAt: null,
       stage: plan.id === "free" ? "lifting" : "warmup",
       programId: plan.id, programRevision: plan.revision, title: plan.title,
-      blocks: plan.blocks.map(block => ({ ...block, rounds: block.mode === "triset" ? 3 : null })),
+      blocks: plan.blocks.map(block => ({ ...block, rounds: block.mode === "triset" ? block.rounds ?? 3 : null })),
       items, sets: [], currentId: null, rest: null,
       warmup: { status: "rowing", activity: "Гребля", durationMinutes: 5, note: "" },
       strength: { intervals: [], manualSeconds: null },
@@ -300,7 +329,7 @@
 
   globalThis.WorkoutModel = {
     stagesFor, restoreDraft, recordFreeExercise, freeExerciseNotes, exerciseProgress, filterWorkouts, analyticsTotals,
-    numericLoads, initialState, clone, newWorkout,
+    numericLoads, initialState, clone, newWorkout, activeProgram, programForWorkout, selectProgram, exercisePlan,
     makeSet, orderedSets, currentSet, canLogWarmup, isPending,
     recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary
   };

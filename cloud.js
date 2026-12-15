@@ -1,7 +1,8 @@
 (() => {
   const model = globalThis.WorkoutModel;
   const empty = () => ({ schemaVersion: 1, history: [], draft: null });
-  const journalOf = ({ history, draft }) => model.clone({ schemaVersion: 1, history, draft });
+  const journalOf = ({ history, draft, programSelection }) =>
+    model.clone({ schemaVersion: 1, history, draft, ...(programSelection ? { programSelection } : {}) });
 
   // Postgres jsonb may return object keys in a different order. updatedAt is metadata.
   function same(left, right) {
@@ -39,6 +40,18 @@
       const primary = prefer === "cloud" ? remote : local;
       result.draft = drafts.find(draft => draft.id === primary.draft?.id) ?? null;
     } else result.draft = drafts[0] ?? null;
+    if (local.programSelection || remote.programSelection) {
+      const before = base.programSelection?.activeId;
+      const ours = local.programSelection?.activeId;
+      const theirs = remote.programSelection?.activeId;
+      const conflict = ours && theirs && ours !== before && theirs !== before && ours !== theirs;
+      if (conflict && !prefer) return null;
+      const activeId = conflict ? (prefer === "cloud" ? theirs : ours)
+        : ours && ours !== before ? ours : theirs ?? ours;
+      const usedIds = [...new Set([...(base.programSelection?.usedIds ?? []),
+        ...(local.programSelection?.usedIds ?? []), ...(remote.programSelection?.usedIds ?? []), activeId])].sort();
+      result.programSelection = { activeId, usedIds };
+    }
     return result;
   }
 
@@ -90,7 +103,7 @@
     function localState(context) {
       const journal = model.clone(context.record.local);
       if (journal.draft) model.restoreDraft(journal.draft);
-      return { ...journal, settings: { ...context.record.settings } };
+      return { ...journal, programSelection: journal.programSelection ?? null, settings: { ...context.record.settings } };
     }
 
     function open(context) {
@@ -161,11 +174,12 @@
       if (phase !== "conflict") { phase = "syncing"; report(); }
       try {
         for (let attempt = 0; attempt < 4; attempt++) {
-          let response = await timeout(table().select("revision,journal").eq("user_id", context.user.id).maybeSingle());
+          let response = await timeout(table().select("revision,journal,program_selection").eq("user_id", context.user.id).maybeSingle());
           if (context !== active || !context.ready) return;
           if (response.error) throw response.error;
           const revision = response.data?.revision ?? 0;
-          const remote = response.data?.journal ?? empty();
+          const selection = response.data?.program_selection;
+          const remote = { ...(response.data?.journal ?? empty()), ...(selection ? { programSelection: selection } : {}) };
           const record = context.record;
           const prefer = context.resolution?.revision === revision ? context.resolution.choice : undefined;
           const merged = merge(record.base, record.local, remote, prefer);
@@ -191,7 +205,8 @@
             report();
             return;
           }
-          const patch = { revision: revision + 1, journal: merged };
+          const { programSelection, ...journal } = merged;
+          const patch = { revision: revision + 1, journal, program_selection: programSelection ?? null };
           const query = revision === 0 ? table().insert({ ...patch, user_id: context.user.id })
             : table().update(patch).eq("user_id", context.user.id).eq("revision", revision);
           response = await timeout(query.select("revision").maybeSingle());

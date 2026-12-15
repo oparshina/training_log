@@ -117,7 +117,8 @@
   function serialize(state, now = Date.now()) {
     return JSON.stringify({
       format, schemaVersion: 1, exportedAt: now,
-      data: { sessions: state.history, draft: state.draft, settings: { lastExportAt: now } }
+      data: { sessions: state.history, draft: state.draft, settings: { lastExportAt: now },
+        ...(state.programSelection ? { programSelection: state.programSelection } : {}) }
     }, null, 2);
   }
 
@@ -133,6 +134,10 @@
     const data = file.data;
     requireData(timestamp(file.exportedAt) && object(data) && Array.isArray(data.sessions) && Object.hasOwn(data, "draft")
       && object(data.settings) && nullable(data.settings.lastExportAt, timestamp));
+    const selection = data.programSelection;
+    requireData(selection === undefined || (object(selection) && identifier(selection.activeId)
+      && Array.isArray(selection.usedIds) && selection.usedIds.every(identifier)
+      && unique(selection.usedIds) && selection.usedIds.includes(selection.activeId)));
     for (const session of data.sessions) validateSession(session, false);
     if (data.draft !== null) validateSession(data.draft, true);
     const ids = data.sessions.map(session => session.id);
@@ -141,7 +146,8 @@
     return {
       schemaVersion: 1, history: data.sessions,
       draft: data.draft ? model.restoreDraft(data.draft) : null,
-      settings: { lastExportAt: data.settings.lastExportAt }
+      settings: { lastExportAt: data.settings.lastExportAt },
+      ...(selection ? { programSelection: { activeId: selection.activeId, usedIds: selection.usedIds.slice().sort() } } : {})
     };
   }
 
