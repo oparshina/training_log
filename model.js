@@ -59,10 +59,14 @@
     return null;
   }
 
-  function filterWorkouts(history, { period, program, collection = "all" }, now = Date.now()) {
+  function workoutFamily(workoutId) {
+    return workoutPlans[workoutId]?.baseWorkoutId ?? workoutId;
+  }
+
+  function filterWorkouts(history, { period, program, collection = "all", groupVariants = false }, now = Date.now()) {
     const range = calendarRange(period, now);
     return history.filter(workout =>
-      (program === "all" || workout.programId === program) &&
+      (program === "all" || (groupVariants ? workoutFamily(workout.programId) : workout.programId) === program) &&
       (collection === "all" || programForWorkout(workout.programId) === collection) &&
       (!range || (workout.date >= range[0] && workout.date < range[1])));
   }
@@ -365,7 +369,7 @@
 
   globalThis.WorkoutModel = {
     stagesFor, restoreDraft, workoutComment, phaseLabels, recordFreeExercise, finishFreeExercises, freeExercises,
-    exerciseProgress, filterWorkouts, analyticsTotals,
+    exerciseProgress, workoutFamily, filterWorkouts, analyticsTotals,
     numericLoads, initialState, clone, newWorkout, activeProgram, programForWorkout, selectProgram, exercisePlan,
     makeSet, orderedSets, currentSet, canLogWarmup, isPending,
     recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary

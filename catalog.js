@@ -469,7 +469,7 @@ globalThis.TrainingCatalog = {
   "trainingPrograms": {
     "training-ab": {
       "id": "training-ab",
-      "title": "Программа А и Б",
+      "title": "Основная программа",
       "workoutIds": [
         "a",
         "b",
@@ -564,6 +564,8 @@ globalThis.TrainingCatalog = {
       "focus": "Ягодицы и горизонтальная тяга",
       "structure": "классические подходы",
       "theme": "a",
+      "baseWorkoutId": "a",
+      "variant": "minimal",
       "blocks": [
         {
           "id": "strength",
@@ -603,6 +605,8 @@ globalThis.TrainingCatalog = {
       "focus": "Задняя поверхность бедра и вертикальная тяга",
       "structure": "классические подходы",
       "theme": "b",
+      "baseWorkoutId": "b",
+      "variant": "minimal",
       "blocks": [
         {
           "id": "strength",

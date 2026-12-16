@@ -399,7 +399,11 @@
       ["Разминка", w.warmup.note], ["Комментарий о тренировке", model.workoutComment(w)],
       ["Заминка", w.cooldown.note], ["Растяжка", w.stretch.note]
     ].filter(([, value]) => value);
-    return `${head(editable ? "Итог тренировки" : safe(w.title), `${safe(w.title)} · ${sheetDate(w.date)}`)}
+    const badge = editable ? "" : minimalBadge(w);
+    const heading = badge
+      ? `<div class="history-entry-heading">${head(safe(diaryWorkoutTitle(w)), sheetDate(w.date))}${badge}</div>`
+      : head(editable ? "Итог тренировки" : safe(w.title), `${safe(w.title)} · ${sheetDate(w.date)}`);
+    return `${heading}
       <section class="panel stack">
         <dl class="summary">
           ${!free || sum.warmup ? `<div><dt>Разминка</dt><dd>${duration(sum.warmup)}</dd></div>` : ""}
@@ -441,6 +445,16 @@
       }).join("")}</section>`;
   }
 
+  function minimalBadge(workout) {
+    return workoutPlans[workout.programId]?.variant === "minimal"
+      ? '<span class="pill pink">Минимальная</span>' : "";
+  }
+
+  function diaryWorkoutTitle(workout) {
+    const plan = workoutPlans[workout.programId];
+    return plan?.variant === "minimal" ? workoutPlans[plan.baseWorkoutId]?.title ?? workout.title : workout.title;
+  }
+
   function diary() {
     const selected = state.history.find(workout => workout.id === ui.historyId);
     if (selected) {
@@ -461,12 +475,12 @@
       </div>`;
     }
     return `<div class="stack-lg">${head("Дневник", isMiniApp ? "Сохранённые тренировки." : "Сохранённые в прототипе тренировки.")}
-      ${workoutFilters(ui.workoutFilters.diary)}
+      ${workoutFilters(ui.workoutFilters.diary, true)}
       <div data-workout-filter-results aria-live="polite">${diaryResults()}</div></div>`;
   }
 
   function diaryResults() {
-    const workouts = model.filterWorkouts(state.history, resolvedWorkoutFilters(ui.workoutFilters.diary));
+    const workouts = model.filterWorkouts(state.history, resolvedWorkoutFilters(ui.workoutFilters.diary, true));
     if (!workouts.length) {
       const message = state.history.length ? "По выбранным фильтрам тренировок нет."
         : "Здесь появится итог после сохранения первой тренировки.";
@@ -475,8 +489,9 @@
     const showProgram = usedPrograms().length > 1 && ui.workoutFilters.diary.collection === "all";
     return `<section class="stack">${workouts.reverse().map(w => {
       const owner = showProgram ? trainingPrograms[model.programForWorkout(w.programId)] : null;
-      return button(`<span>${safe(w.title)}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>`,
-        "history-open", "full", `data-id="${safe(w.id)}"`);
+      const badge = minimalBadge(w);
+      return button(`<span>${safe(diaryWorkoutTitle(w))}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>${badge}`,
+        "history-open", badge ? "full history-entry-heading" : "full", `data-id="${safe(w.id)}"`);
     }).join("")}</section>`;
   }
 
@@ -676,19 +691,17 @@
     }
   }
 
-  function workoutFilters(selection) {
+  function workoutFilters(selection, groupVariants = false) {
     const periods = [["week", "Эта неделя"], ["month", "Этот месяц"], ["year", "Этот год"], ["all", "Всё время"]];
     const used = usedPrograms();
     const active = model.activeProgram(state.programSelection);
     const collections = [["all", "Все программы"], ["active", "Активная"], ...used.filter(item => item !== active)
       .map(item => [item.id, item.title])];
-    const resolved = resolvedWorkoutFilters(selection);
-    const selected = trainingPrograms[resolved.collection];
+    const resolved = resolvedWorkoutFilters(selection, groupVariants);
     const filters = [["period", "Период", periods]];
     if (used.length > 1 || selection.collection !== "all") filters.push(["collection", "Программа", collections]);
-    const training = selected ?? (used.length === 1 ? used[0] : null);
-    if (training) filters.push(["program", "Тренировка", [["all", "Общее"],
-      ...training.workoutIds.map(id => [id, workoutPlans[id].title])]]);
+    if (resolved.workoutIds.length) filters.push(["program", "Тренировка", [["all", "Общее"],
+      ...resolved.workoutIds.map(id => [id, workoutPlans[id].title])]]);
     return `<div class="stack">${filters.map(([key, label, options]) => `<div class="workout-filter-row"
       role="group" aria-label="${label}" data-workout-filter="${key}">
         ${options.map(([value, name]) => button(safe(name), "workout-filter", "",
@@ -696,12 +709,13 @@
       </div>`).join("")}</div>`;
   }
 
-  function resolvedWorkoutFilters(selection) {
+  function resolvedWorkoutFilters(selection, groupVariants = false) {
     const collection = selection.collection === "active" ? model.activeProgram(state.programSelection).id : selection.collection;
-    const selected = trainingPrograms[collection];
-    const workoutId = selection.program;
-    const validWorkout = selected ? selected.workoutIds.includes(workoutId) : usedPrograms().length === 1;
-    return { ...selection, collection, program: validWorkout ? workoutId : "all" };
+    const used = usedPrograms();
+    const training = trainingPrograms[collection] ?? (used.length === 1 ? used[0] : null);
+    const ids = training?.workoutIds ?? [];
+    const workoutIds = groupVariants ? [...new Set(ids.map(model.workoutFamily))] : ids;
+    return { ...selection, collection, groupVariants, workoutIds, program: workoutIds.includes(selection.program) ? selection.program : "all" };
   }
 
   function analytics() {

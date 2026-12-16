@@ -103,6 +103,8 @@ main { padding: 22px 18px 126px; }
 .button.danger { color: #923850; }
 .button.full { width: 100%; }
 .button.compact { padding-inline: 9px; font-size: .84rem; }
+.history-entry-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; text-align: left; }
+.history-entry-heading > .pill { flex: none; }
 .grow { flex: 1 1 0; }
 .pill { min-height: 0; padding: 4px 9px; border: 0; border-radius: 100px; background: var(--mint); color: var(--green); font-size: .77rem; white-space: nowrap; }
 .pill.b { background: var(--blue-soft); color: var(--blue-ink); }
