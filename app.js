@@ -512,20 +512,26 @@
         <div class="row wrap">${viewed !== active ? button("Сделать активной", "activate-program", "primary", `data-id="${safe(viewed.id)}"`) : ""}
         ${used.includes(viewed) ? button("Статистика программы", "program-analytics", "compact", `data-id="${safe(viewed.id)}"`) : ""}</div>
       </section>
-      <div class="row wrap">${viewed.workoutIds.map(id => workoutPlans[id]).map(p => button(safe(p.title), "show-program", p === entry ? "primary grow" : "grow", `data-id="${safe(p.id)}" aria-pressed="${p === entry}"`)).join("")}</div>
-      ${entry.overview ? button("Открыть общую памятку", "overview", "full", `data-id="${safe(entry.id)}"`) : ""}
+      <div class="workout-filter-row workout-variant-filters" role="group" aria-label="Тренировка">${workoutFilterOptions(viewed.workoutIds)
+        .map(([id, label]) => button(safe(label), "show-program", "", `data-id="${safe(id)}" aria-pressed="${id === entry.id}"`)).join("")}</div>
+      ${entry.overview || entry.variant === "minimal" ? button("Открыть общую памятку", "overview", "full", `data-id="${safe(entry.id)}"`) : ""}
       ${muscleChart(entry)}
       ${entry.blocks.map(block => `<section class="panel stack"><h2>${safe(block.title)}</h2>
         ${block.exerciseIds.map(id => {
           const item = model.exercisePlan(entry, id);
-          const rest = entry.prescriptions?.[id]?.rest;
-          const repeats = item.reps.min === item.reps.max ? item.reps.min : `${item.reps.min}–${item.reps.max}`;
+          const sets = block.mode === "triset" ? block.rounds ?? 3 : item.plannedSets;
           return `<button type="button" class="button" data-action="technique" data-id="${safe(id)}">
-            <span>${safe(item.title)}<br><small>${block.mode === "triset" ? block.rounds ?? 3 : item.plannedSets} × ${repeats}${item.unilateral ? " на сторону" : ""}${rest ? ` · отдых ${safe(rest)}` : ""}</small></span>
+            <span>${safe(item.title)}<br><small>${safe(exerciseSchedule(item, entry.prescriptions?.[id]?.rest, sets))}</small></span>
           </button>`;
         }).join("")}</section>`).join("")}
       ${available.length ? `<section class="panel stack"><h2>Доступные программы</h2>${links(available)}</section>` : ""}
       <section class="panel stack"><h2>Архив программ</h2>${archived.length ? links(archived) : '<p class="muted">Архив пока пуст.</p>'}</section></div>`;
+  }
+
+  function exerciseSchedule(item, rest, sets = item.plannedSets) {
+    const { min, max } = item.reps;
+    const reps = min === max ? min : `${min}–${max}`;
+    return `${sets} × ${reps}${item.unilateral ? " на сторону" : ""}${rest ? ` · отдых ${rest}` : ""}`;
   }
 
   function usedPrograms() {
@@ -694,10 +700,14 @@
   function workoutFilters(selection, groupVariants = false) {
     const periods = [["week", "Эта неделя"], ["month", "Этот месяц"], ["year", "Этот год"], ["all", "Всё время"]];
     const resolved = resolvedWorkoutFilters(selection, groupVariants);
-    const workouts = [["all", "Общее"], ...resolved.workoutIds.map(id => [id, workoutPlans[id].title])];
+    const workouts = [["all", "Общее"], ...workoutFilterOptions(resolved.workoutIds)];
     return `<div class="stack">${workoutFilterRow("period", "Период", periods, selection.period)}
       ${usedPrograms().length > 1 || selection.collection !== "all" ? collectionFilters(selection.collection) : ""}
       ${resolved.workoutIds.length ? workoutFilterRow("program", "Тренировка", workouts, resolved.program) : ""}</div>`;
+  }
+
+  function workoutFilterOptions(ids) {
+    return ids.map(id => [id, workoutPlans[id].shortTitle ?? workoutPlans[id].title]);
   }
 
   function workoutFilterRow(key, label, options, selected, style = "") {
@@ -726,14 +736,13 @@
   function analytics() {
     const selection = ui.workoutFilters.analytics;
     const periods = [["week", "Неделя"], ["month", "Месяц"], ["year", "Год"], ["all", "Всё время"]];
-    const labels = { a: "А", b: "Б", "a-minimal": "А мин.", "b-minimal": "Б мин." };
     const detail = analyticsWorkoutFilters();
-    const workouts = detail.workoutIds.map(id => [id, labels[id] ?? workoutPlans[id].title]);
+    const workouts = workoutFilterOptions(detail.workoutIds);
     return `<div class="stack-lg">${head("Аналитика")}
       ${workoutFilterRow("period", "Период", periods, selection.period)}
       <div id="analytics-overview" aria-live="polite" aria-atomic="true">${analyticsOverview()}</div>
       ${usedPrograms().length > 1 ? collectionFilters(selection.collection) : ""}
-      ${workoutFilterRow("program", "Тренировка", workouts, detail.program, "analytics-workout-filters")}
+      ${workoutFilterRow("program", "Тренировка", workouts, detail.program, "workout-variant-filters")}
       <div id="analytics-results" data-workout-filter-results aria-live="polite" aria-atomic="true">${timeChart(detail, "Распределение времени")}</div>
       </div>`;
   }
@@ -1065,8 +1074,12 @@
     image.className = "technical-card";
     image.alt = alt;
     image.src = src;
+    openTechnique(title, image);
+  }
+
+  function openTechnique(title, content) {
     document.querySelector("#technique-title").textContent = title;
-    document.querySelector("#technique-content").replaceChildren(image);
+    document.querySelector("#technique-content").replaceChildren(content);
     technique.showModal();
     technique.scrollTop = 0;
   }
@@ -1078,9 +1091,24 @@
 
   function showOverview(id) {
     const plan = workoutPlans[id];
-    if (!plan?.overview) return;
-    const title = `Общая памятка · ${plan.title}`;
-    showImage(title, plan.overview, title);
+    if (plan?.overview) {
+      const title = `Общая памятка · ${plan.title}`;
+      showImage(title, plan.overview, title);
+    } else if (plan?.variant === "minimal") {
+      const content = document.createElement("div");
+      content.className = "minimal-overview stack";
+      content.dataset.theme = plan.theme;
+      content.innerHTML = `<p class="minimal-overview-focus">${safe(plan.focus)}</p>
+        <p class="muted">Выполни все подходы одного упражнения, затем переходи к следующему.</p>
+        <ol>${plan.blocks.flatMap(block => block.exerciseIds.map(exerciseId => {
+          const item = model.exercisePlan(plan, exerciseId);
+          return `<li><div class="minimal-overview-exercise">
+            ${art(exercises[exerciseId], 84, 66)}
+            <div><h3>${safe(item.title)}</h3><p>${safe(exerciseSchedule(item, plan.prescriptions?.[exerciseId]?.rest))}</p></div>
+          </div></li>`;
+        })).join("")}</ol>`;
+      openTechnique(`Общая памятка · ${plan.shortTitle ?? plan.title}`, content);
+    }
   }
 
   function handleProgramAction(action, id) {

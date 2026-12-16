@@ -179,7 +179,7 @@ output { font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: cente
 .time-chart-legend li > :last-child { text-align: right; }
 .workout-filter-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .workout-filter-row[data-workout-filter="period"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.workout-filter-row.analytics-workout-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.workout-filter-row.workout-variant-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .workout-filter-row .button { min-width: 0; padding: 5px 2px; font-size: .8rem; line-height: 1.2; }
 .workout-filter-row .button[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: #fff; }
 .time-form { margin-top: 12px; }
@@ -204,6 +204,16 @@ dialog { max-width: min(440px, calc(100vw - 24px)); max-height: 88vh; border: 1p
 dialog::backdrop { background: rgb(23 45 59 / .45); }
 .dialog-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .technical-card { display: block; width: 100%; height: auto; }
+.minimal-overview { --memo-tint: var(--mint); --memo-ink: var(--green); }
+.minimal-overview[data-theme="b"] { --memo-tint: var(--blue-soft); --memo-ink: var(--blue-ink); }
+.minimal-overview-focus { padding: 9px 12px; border-radius: 12px; background: var(--memo-tint); color: var(--memo-ink); font-weight: 700; }
+.minimal-overview ol { margin: 0; padding-left: 1.4rem; }
+.minimal-overview li { padding-block: 9px; }
+.minimal-overview li + li { border-top: 1px solid var(--line); }
+.minimal-overview li::marker { color: var(--memo-ink); font-weight: 700; }
+.minimal-overview-exercise { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 10px; }
+.minimal-overview-exercise h3 { font-size: .96rem; }
+.minimal-overview-exercise p { margin-top: 4px; color: var(--muted); font-size: .83rem; }
 .app.is-lifting .masthead { padding-block: max(8px, env(safe-area-inset-top)) 8px; }
 .app.is-lifting main { padding-top: 9px; }
 .lifting-flow { gap: 10px; }
@@ -220,7 +230,6 @@ dialog::backdrop { background: rgb(23 45 59 / .45); }
   main { padding-inline: 12px; }
   .program-card { grid-template-columns: 1fr 100px; }
   .progress-metric dt, .progress-metric dd { font-size: .8rem; }
-  .workout-filter-row[data-workout-filter="program"] { grid-template-columns: minmax(0, .8fr) repeat(2, minmax(0, 1.1fr)); }
   .dock { padding-inline: 4px; }
   .dock nav button { font-size: .64rem; }
 }
