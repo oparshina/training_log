@@ -158,6 +158,10 @@
     return ui.error ? `<p class="notice" role="alert">${safe(ui.error)}</p>` : "";
   }
 
+  function workoutTheme(plan) {
+    return plan?.theme ?? plan?.id ?? "";
+  }
+
   function home() {
     const active = model.activeProgram(state.programSelection);
     const choices = active.workoutIds.map(id => workoutPlans[id]).map(program => {
@@ -165,7 +169,7 @@
       const count = program.blocks.flatMap(block => block.exerciseIds).length;
       const countLabel = { one: "упражнение", few: "упражнения", many: "упражнений" }[new Intl.PluralRules("ru").select(count)];
       const details = [count + " " + countLabel, program.structure].filter(Boolean).map(safe).join(" · ");
-      return `<button type="button" class="program-card ${safe(program.id)}" data-action="start" data-id="${safe(program.id)}">
+      return `<button type="button" class="program-card ${safe(workoutTheme(program))}" data-action="start" data-id="${safe(program.id)}">
         <span><strong>${safe(program.title)}</strong><small>${safe(program.focus)}</small><small>${details}</small></span>
         ${art(item, 112, 82)}</button>`;
     }).join("");
@@ -284,6 +288,8 @@
     }
     const item = w.items[row.exerciseId];
     const media = exercises[row.exerciseId];
+    const plan = workoutPlans[w.programId];
+    const rest = plan?.prescriptions?.[row.exerciseId]?.rest;
     const block = w.blocks.find(candidate => candidate.id === row.blockId);
     const isCircuit = block.mode === "triset";
     const index = w.blocks.flatMap(group => group.exerciseIds).indexOf(row.exerciseId) + 1;
@@ -297,10 +303,10 @@
     const working = selected.filter(set => set.kind === "work");
     const previous = previousText(item, isCircuit, row.round);
     return `${timerPanel(w)}<section class="panel exercise-hero">
-      <div class="spread"><span class="pill ${w.programId === "b" ? "b" : ""}">${safe(block.title)}</span><span class="stepmeta">${index} из ${count} упражнений</span></div>
+      <div class="spread"><span class="pill ${workoutTheme(plan) === "b" ? "b" : ""}">${safe(block.title)}</span><span class="stepmeta">${index} из ${count} упражнений</span></div>
       <h1>${safe(item.title)}</h1>
       <div class="row wrap"><span class="pill pink">${isCircuit ? `Круг ${row.round} из ${block.rounds}` : `${item.plannedSets} подхода`}</span>
-        <span class="stepmeta">${item.reps.min}–${item.reps.max} повт.${item.unilateral ? " на ногу" : ""} · ${initialLoadText(item)}</span></div>
+        <span class="stepmeta">${item.reps.min}–${item.reps.max} повт.${item.unilateral ? " на ногу" : ""} · ${initialLoadText(item)}${rest ? ` · отдых ${safe(rest)}` : ""}</span></div>
       <button type="button" class="button full" data-action="technique" data-id="${media.id}" aria-label="Открыть технику: ${safe(item.title)}">
         ${art(media, 184, 61)}
       </button>
@@ -497,9 +503,10 @@
       ${entry.blocks.map(block => `<section class="panel stack"><h2>${safe(block.title)}</h2>
         ${block.exerciseIds.map(id => {
           const item = model.exercisePlan(entry, id);
+          const rest = entry.prescriptions?.[id]?.rest;
           const repeats = item.reps.min === item.reps.max ? item.reps.min : `${item.reps.min}–${item.reps.max}`;
           return `<button type="button" class="button" data-action="technique" data-id="${safe(id)}">
-            <span>${safe(item.title)}<br><small>${block.mode === "triset" ? block.rounds ?? 3 : item.plannedSets} × ${repeats}${item.unilateral ? " на сторону" : ""}</small></span>
+            <span>${safe(item.title)}<br><small>${block.mode === "triset" ? block.rounds ?? 3 : item.plannedSets} × ${repeats}${item.unilateral ? " на сторону" : ""}${rest ? ` · отдых ${safe(rest)}` : ""}</small></span>
           </button>`;
         }).join("")}</section>`).join("")}
       ${available.length ? `<section class="panel stack"><h2>Доступные программы</h2>${links(available)}</section>` : ""}
@@ -904,7 +911,7 @@
     const currentStage = stages.indexOf(w.stage);
     const loggingFree = w.freeLog && w.stage === "lifting";
     return `<div class="stack-lg ${w.stage === "lifting" && !w.freeLog && !w.showExerciseList ? "lifting-flow" : ""}"><div class="screenbar">
-      <span class="pill ${w.programId === "b" ? "b" : ""}">${safe(w.title)}</span>
+      <span class="pill ${workoutTheme(workoutPlans[w.programId]) === "b" ? "b" : ""}">${safe(w.title)}</span>
       ${button("К тренировкам", "leave", "ghost compact")}</div>
       ${loggingFree ? "" : `<div class="steps" aria-label="Этап ${currentStage + 1} из ${stages.length}">
       ${stages.map((_, i) => `<i class="${i <= currentStage ? "on" : ""}"></i>`).join("")}</div>`}

@@ -472,7 +472,9 @@ globalThis.TrainingCatalog = {
       "title": "Программа А и Б",
       "workoutIds": [
         "a",
-        "b"
+        "b",
+        "a-minimal",
+        "b-minimal"
       ]
     }
   },
@@ -554,6 +556,88 @@ globalThis.TrainingCatalog = {
           ]
         }
       ]
+    },
+    "a-minimal": {
+      "id": "a-minimal",
+      "revision": 1,
+      "title": "Тренировка А - минимальная",
+      "focus": "Ягодицы и горизонтальная тяга",
+      "structure": "классические подходы",
+      "theme": "a",
+      "blocks": [
+        {
+          "id": "strength",
+          "mode": "straight",
+          "title": "Силовой блок",
+          "exerciseIds": [
+            "a01-hip-thrust",
+            "a02-seated-cable-row",
+            "a03-reverse-lunge",
+            "a07-knee-push-up",
+            "a08-ball-sit-up"
+          ]
+        }
+      ],
+      "prescriptions": {
+        "a01-hip-thrust": {
+          "rest": "2–3 мин"
+        },
+        "a02-seated-cable-row": {
+          "rest": "2–3 мин"
+        },
+        "a03-reverse-lunge": {
+          "rest": "2 мин"
+        },
+        "a07-knee-push-up": {
+          "rest": "90–120 с"
+        },
+        "a08-ball-sit-up": {
+          "rest": "60–90 с"
+        }
+      }
+    },
+    "b-minimal": {
+      "id": "b-minimal",
+      "revision": 1,
+      "title": "Тренировка Б - минимальная",
+      "focus": "Задняя поверхность бедра и вертикальная тяга",
+      "structure": "классические подходы",
+      "theme": "b",
+      "blocks": [
+        {
+          "id": "strength",
+          "mode": "straight",
+          "title": "Силовой блок",
+          "exerciseIds": [
+            "b01-rdl",
+            "b02-lat-pulldown",
+            "b03-leg-extension",
+            "b04-pec-deck",
+            "b08-stability-ball-crunch"
+          ]
+        }
+      ],
+      "prescriptions": {
+        "b01-rdl": {
+          "rest": "2–3 мин"
+        },
+        "b02-lat-pulldown": {
+          "rest": "2–3 мин",
+          "load": {
+            "minKg": 18,
+            "maxKg": 18
+          }
+        },
+        "b03-leg-extension": {
+          "rest": "90–120 с"
+        },
+        "b04-pec-deck": {
+          "rest": "90 с"
+        },
+        "b08-stability-ball-crunch": {
+          "rest": "60–90 с"
+        }
+      }
     }
   },
   "loadLabels": {
