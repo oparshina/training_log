@@ -179,6 +179,7 @@ output { font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: cente
 .time-chart-legend li > :last-child { text-align: right; }
 .workout-filter-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .workout-filter-row[data-workout-filter="period"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.workout-filter-row.analytics-workout-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .workout-filter-row .button { min-width: 0; padding: 5px 2px; font-size: .8rem; line-height: 1.2; }
 .workout-filter-row .button[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: #fff; }
 .time-form { margin-top: 12px; }

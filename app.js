@@ -693,20 +693,25 @@
 
   function workoutFilters(selection, groupVariants = false) {
     const periods = [["week", "Эта неделя"], ["month", "Этот месяц"], ["year", "Этот год"], ["all", "Всё время"]];
-    const used = usedPrograms();
-    const active = model.activeProgram(state.programSelection);
-    const collections = [["all", "Все программы"], ["active", "Активная"], ...used.filter(item => item !== active)
-      .map(item => [item.id, item.title])];
     const resolved = resolvedWorkoutFilters(selection, groupVariants);
-    const filters = [["period", "Период", periods]];
-    if (used.length > 1 || selection.collection !== "all") filters.push(["collection", "Программа", collections]);
-    if (resolved.workoutIds.length) filters.push(["program", "Тренировка", [["all", "Общее"],
-      ...resolved.workoutIds.map(id => [id, workoutPlans[id].title])]]);
-    return `<div class="stack">${filters.map(([key, label, options]) => `<div class="workout-filter-row"
-      role="group" aria-label="${label}" data-workout-filter="${key}">
-        ${options.map(([value, name]) => button(safe(name), "workout-filter", "",
-          `data-id="${safe(value)}" aria-pressed="${(key === "program" ? resolved[key] : selection[key]) === value}"`)).join("")}
-      </div>`).join("")}</div>`;
+    const workouts = [["all", "Общее"], ...resolved.workoutIds.map(id => [id, workoutPlans[id].title])];
+    return `<div class="stack">${workoutFilterRow("period", "Период", periods, selection.period)}
+      ${usedPrograms().length > 1 || selection.collection !== "all" ? collectionFilters(selection.collection) : ""}
+      ${resolved.workoutIds.length ? workoutFilterRow("program", "Тренировка", workouts, resolved.program) : ""}</div>`;
+  }
+
+  function workoutFilterRow(key, label, options, selected, style = "") {
+    return `<div class="workout-filter-row ${style}" role="group" aria-label="${label}" data-workout-filter="${key}">
+      ${options.map(([value, name]) => button(safe(name), "workout-filter", "",
+        `data-id="${safe(value)}" aria-pressed="${selected === value}"`)).join("")}
+      </div>`;
+  }
+
+  function collectionFilters(collection) {
+    const active = model.activeProgram(state.programSelection);
+    const options = [["all", "Все программы"], ["active", "Активная"], ...usedPrograms()
+      .filter(program => program !== active).map(program => [program.id, program.title])];
+    return workoutFilterRow("collection", "Программа", options, collection);
   }
 
   function resolvedWorkoutFilters(selection, groupVariants = false) {
@@ -719,25 +724,39 @@
   }
 
   function analytics() {
+    const selection = ui.workoutFilters.analytics;
+    const periods = [["week", "Неделя"], ["month", "Месяц"], ["year", "Год"], ["all", "Всё время"]];
+    const labels = { a: "А", b: "Б", "a-minimal": "А мин.", "b-minimal": "Б мин." };
+    const detail = analyticsWorkoutFilters();
+    const workouts = detail.workoutIds.map(id => [id, labels[id] ?? workoutPlans[id].title]);
     return `<div class="stack-lg">${head("Аналитика")}
-      ${workoutFilters(ui.workoutFilters.analytics)}
-      <div id="analytics-results" data-workout-filter-results aria-live="polite" aria-atomic="true">${analyticsResults()}</div>
+      ${workoutFilterRow("period", "Период", periods, selection.period)}
+      <div id="analytics-overview" aria-live="polite" aria-atomic="true">${analyticsOverview()}</div>
+      ${usedPrograms().length > 1 ? collectionFilters(selection.collection) : ""}
+      ${workoutFilterRow("program", "Тренировка", workouts, detail.program, "analytics-workout-filters")}
+      <div id="analytics-results" data-workout-filter-results aria-live="polite" aria-atomic="true">${timeChart(detail, "Распределение времени")}</div>
       </div>`;
   }
 
-  function analyticsResults() {
-    const { count, seconds, timeByPhase } = model.analyticsTotals(state.history, resolvedWorkoutFilters(ui.workoutFilters.analytics));
-    return `<div class="stack">
-      <dl class="panel summary"><div><dt>Тренировки</dt><dd>${count}</dd></div>
-      <div><dt>Общее время</dt><dd>${duration(seconds)}</dd></div></dl>
-      ${timeChart(timeByPhase, seconds)}</div>`;
+  function analyticsOverview() {
+    const filters = resolvedWorkoutFilters({ ...ui.workoutFilters.analytics, program: "all" });
+    return timeChart(filters, "Общее распределение времени");
   }
 
-  function timeChart(timeByPhase, seconds) {
-    const title = "<figcaption><h2>Распределение времени</h2></figcaption>";
+  function analyticsWorkoutFilters() {
+    const filters = ui.workoutFilters.analytics;
+    const resolved = resolvedWorkoutFilters({ ...filters, collection: filters.collection === "all" ? "active" : filters.collection });
+    return { ...resolved, program: resolved.program === "all" ? resolved.workoutIds[0] : resolved.program };
+  }
+
+  function timeChart(filters, heading) {
+    const { count, seconds, timeByPhase } = model.analyticsTotals(state.history, filters);
+    const title = `<figcaption><h2>${heading}</h2></figcaption>`;
+    const totals = `<dl class="summary"><div><dt>Тренировки</dt><dd>${count}</dd></div>
+      <div><dt>Общее время</dt><dd>${duration(seconds)}</dd></div></dl>`;
     if (!seconds) {
       return `<figure class="panel stack">${title}
-        <p class="muted">Диаграмма появится, когда в выбранных тренировках будет записано время.</p></figure>`;
+        <p class="muted">Диаграмма появится, когда в выбранных тренировках будет записано время.</p>${totals}</figure>`;
     }
 
     const phaseEntries = Object.entries(model.phaseLabels).filter(([phase]) => phase !== "other" || timeByPhase.other);
@@ -756,7 +775,7 @@
           `<span class="time-chart-${phase}" style="width:${share}%"></span>`).join("")}</div>
       <ul class="time-chart-legend">${phases.map(({ phase, label, time, percent }) =>
         `<li><span class="time-chart-${phase}" aria-hidden="true"></span><span>${label}</span>
-          <strong>${duration(time)}</strong><span>${percent}%</span></li>`).join("")}</ul></figure>`;
+          <strong>${duration(time)}</strong><span>${percent}%</span></li>`).join("")}</ul>${totals}</figure>`;
   }
 
   function selectWorkoutFilter(control) {
@@ -772,7 +791,13 @@
     for (const choice of group.querySelectorAll("button")) {
       choice.setAttribute("aria-pressed", String(choice === control));
     }
-    screen.querySelector("[data-workout-filter-results]").innerHTML = ui.tab === "diary" ? diaryResults() : analyticsResults();
+    const results = screen.querySelector("[data-workout-filter-results]");
+    if (ui.tab === "diary") {
+      results.innerHTML = diaryResults();
+    } else {
+      if (group.dataset.workoutFilter === "period") screen.querySelector("#analytics-overview").innerHTML = analyticsOverview();
+      results.innerHTML = timeChart(analyticsWorkoutFilters(), "Распределение времени");
+    }
   }
 
   function settings() {
