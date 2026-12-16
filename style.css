@@ -82,6 +82,8 @@ main { padding: 22px 18px 126px; }
 .program-card strong { display: block; font-size: 1.28rem; line-height: 1.2; margin-bottom: 5px; }
 .program-card small, .stepmeta { display: block; color: var(--muted); font-size: .81rem; }
 .program-card small + small { margin-top: 5px; }
+.program-card-visual { display: grid; grid-template-columns: minmax(0, 1fr); align-self: stretch; gap: 5px; }
+.program-card-visual > .pill { align-self: start; justify-self: end; }
 .section-title { margin: 3px 0 -3px; }
 .art { display: grid; place-items: center; min-width: 0; }
 .art-window { overflow: hidden; position: relative; }

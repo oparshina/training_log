@@ -170,8 +170,8 @@
       const countLabel = { one: "упражнение", few: "упражнения", many: "упражнений" }[new Intl.PluralRules("ru").select(count)];
       const details = [count + " " + countLabel, program.structure].filter(Boolean).map(safe).join(" · ");
       return `<button type="button" class="program-card ${safe(workoutTheme(program))}" data-action="start" data-id="${safe(program.id)}">
-        <span><strong>${safe(program.title)}</strong><small>${safe(program.focus)}</small><small>${details}</small></span>
-        ${art(item, 112, 82)}</button>`;
+        <span><strong>${safe(workoutCardTitle(program))}</strong><small>${safe(program.focus)}</small><small>${details}</small></span>
+        <div class="program-card-visual">${minimalBadge(program)}${art(item, 112, 82)}</div></button>`;
     }).join("");
     const draft = state.draft;
     const resume = draft ? `<section class="panel stack">
@@ -399,9 +399,10 @@
       ["Разминка", w.warmup.note], ["Комментарий о тренировке", model.workoutComment(w)],
       ["Заминка", w.cooldown.note], ["Растяжка", w.stretch.note]
     ].filter(([, value]) => value);
-    const badge = editable ? "" : minimalBadge(w);
+    const plan = workoutPlans[w.programId];
+    const badge = editable ? "" : minimalBadge(plan);
     const heading = badge
-      ? `<div class="history-entry-heading">${head(safe(diaryWorkoutTitle(w)), sheetDate(w.date))}${badge}</div>`
+      ? `<div class="history-entry-heading">${head(safe(workoutCardTitle(plan, w.title)), sheetDate(w.date))}${badge}</div>`
       : head(editable ? "Итог тренировки" : safe(w.title), `${safe(w.title)} · ${sheetDate(w.date)}`);
     return `${heading}
       <section class="panel stack">
@@ -445,14 +446,13 @@
       }).join("")}</section>`;
   }
 
-  function minimalBadge(workout) {
-    return workoutPlans[workout.programId]?.variant === "minimal"
+  function minimalBadge(plan) {
+    return plan?.variant === "minimal"
       ? '<span class="pill pink">Минимальная</span>' : "";
   }
 
-  function diaryWorkoutTitle(workout) {
-    const plan = workoutPlans[workout.programId];
-    return plan?.variant === "minimal" ? workoutPlans[plan.baseWorkoutId]?.title ?? workout.title : workout.title;
+  function workoutCardTitle(plan, title = plan?.title) {
+    return plan?.variant === "minimal" ? workoutPlans[plan.baseWorkoutId]?.title ?? title : title;
   }
 
   function diary() {
@@ -489,8 +489,8 @@
     const showProgram = usedPrograms().length > 1 && ui.workoutFilters.diary.collection === "all";
     return `<section class="stack">${workouts.reverse().map(w => {
       const owner = showProgram ? trainingPrograms[model.programForWorkout(w.programId)] : null;
-      const badge = minimalBadge(w);
-      return button(`<span>${safe(diaryWorkoutTitle(w))}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>${badge}`,
+      const plan = workoutPlans[w.programId];
+      return button(`<span>${safe(workoutCardTitle(plan, w.title))}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>${minimalBadge(plan)}`,
         "history-open", "full history-entry-heading", `data-id="${safe(w.id)}"`);
     }).join("")}</section>`;
   }
