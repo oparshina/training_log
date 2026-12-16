@@ -491,7 +491,7 @@
       const owner = showProgram ? trainingPrograms[model.programForWorkout(w.programId)] : null;
       const badge = minimalBadge(w);
       return button(`<span>${safe(diaryWorkoutTitle(w))}<br><small>${owner ? `${safe(owner.title)} · ` : ""}${sheetDate(w.date)} · ${duration(model.summary(w).total)}</small></span>${badge}`,
-        "history-open", badge ? "full history-entry-heading" : "full", `data-id="${safe(w.id)}"`);
+        "history-open", "full history-entry-heading", `data-id="${safe(w.id)}"`);
     }).join("")}</section>`;
   }
 
