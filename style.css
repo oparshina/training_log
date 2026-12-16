@@ -94,6 +94,7 @@ main { padding: 22px 18px 126px; }
 .row { display: flex; gap: 8px; align-items: center; }
 .spread { display: flex; gap: 10px; justify-content: space-between; align-items: center; }
 .wrap { flex-wrap: wrap; }
+.draft-badges { gap: 6px; margin-inline-start: auto; }
 .button, .pill {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 46px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 13px;
@@ -184,6 +185,14 @@ output { font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: cente
 .workout-filter-row.workout-variant-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .workout-filter-row .button { min-width: 0; padding: 5px 2px; font-size: .8rem; line-height: 1.2; }
 .workout-filter-row .button[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: #fff; }
+.diary-calendar { width: 100%; max-width: 350px; margin-inline: auto; table-layout: fixed; border-spacing: 0 2px; text-align: center; }
+.diary-calendar caption { margin-bottom: 5px; text-align: left; font-weight: 780; }
+.diary-calendar th { font-size: .73rem; font-weight: 680; color: var(--muted); }
+.diary-calendar td { padding: 0; }
+.diary-calendar time { display: grid; place-items: center; width: 26px; height: 26px; margin-inline: auto; border-radius: 50%; font-size: .8rem; }
+.diary-calendar .has-workout { color: #fff; background: var(--green); font-weight: 750; }
+.diary-calendar [aria-current="date"] { outline: 1px solid var(--green); outline-offset: 1px; }
+.diary-calendar .day-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .time-form { margin-top: 12px; }
 .long-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .mini-list { padding-left: 18px; margin: 6px 0 0; }

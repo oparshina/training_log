@@ -44,10 +44,10 @@
   const state = readState();
   let cloud = null;
   let cloudView = null;
-  const defaultWorkoutFilters = { period: "week", program: "all", collection: "all" };
+  const defaultWorkoutFilters = tab => ({ period: tab === "diary" ? "month" : "week", program: "all", collection: "all" });
   const ui = { tab: "workout", workoutView: state.draft ? "live" : "home", error: "",
     historyId: null, progressId: "a01-hip-thrust", viewedProgramId: null, viewedWorkoutId: null,
-    workoutFilters: { diary: { ...defaultWorkoutFilters }, analytics: { ...defaultWorkoutFilters } } };
+    workoutFilters: { diary: defaultWorkoutFilters("diary"), analytics: defaultWorkoutFilters("analytics") } };
 
   function writeState(value, failureMessage = storageMessage, transferred = false) {
     try {
@@ -85,7 +85,7 @@
       ui.backupMessage = "";
       ui.viewedProgramId = null;
       ui.viewedWorkoutId = null;
-      for (const tab of Object.keys(ui.workoutFilters)) ui.workoutFilters[tab] = { ...defaultWorkoutFilters };
+      for (const tab of Object.keys(ui.workoutFilters)) ui.workoutFilters[tab] = defaultWorkoutFilters(tab);
     }
     if (switched || ui.tab !== "settings" && (ui.workoutView !== "live" || ui.tab !== "workout" || draftChanged)) render(false);
   }
@@ -174,9 +174,12 @@
         <div class="program-card-visual">${minimalBadge(program)}${art(item, 112, 82)}</div></button>`;
     }).join("");
     const draft = state.draft;
+    const draftPlan = workoutPlans[draft?.programId];
     const resume = draft ? `<section class="panel stack">
-      <div class="spread"><h2>Продолжить</h2><span class="pill">Черновик</span></div>
-      <p class="muted">${safe(draft.title)} · ${stageNames[draft.stage]}</p>
+      <div class="spread wrap">
+        <div><h2>${safe(workoutCardTitle(draftPlan, draft.title))}</h2><p class="muted">${stageNames[draft.stage]}</p></div>
+        <div class="row draft-badges"><span class="pill">Черновик</span>${minimalBadge(draftPlan)}</div>
+      </div>
       <div class="row wrap">
         ${button("Открыть тренировку", "resume", "primary grow")}
         ${button("Удалить", "delete-draft", "danger", 'aria-label="Удалить черновик"')}
@@ -474,13 +477,42 @@
         ${review(selected, false)}
       </div>`;
     }
+    const now = new Date();
     return `<div class="stack-lg">${head("Дневник", isMiniApp ? "Сохранённые тренировки." : "Сохранённые в прототипе тренировки.")}
+      ${diaryCalendar(now)}
       ${workoutFilters(ui.workoutFilters.diary, true)}
-      <div data-workout-filter-results aria-live="polite">${diaryResults()}</div></div>`;
+      <div data-workout-filter-results aria-live="polite">${diaryResults(now)}</div></div>`;
   }
 
-  function diaryResults() {
-    const workouts = model.filterWorkouts(state.history, resolvedWorkoutFilters(ui.workoutFilters.diary, true));
+  function diaryCalendar(now) {
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const marked = new Set(model.filterWorkouts(state.history, { period: "month", program: "all" }, now).map(w => w.date));
+    const label = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric" }).format(now);
+    const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    const weeks = Array.from({ length: Math.ceil((firstWeekday + daysInMonth) / 7) }, (_, week) => {
+      const days = weekdays.map((_, weekday) => {
+        const day = week * 7 + weekday + 1 - firstWeekday;
+        if (day < 1 || day > daysInMonth) return "<td></td>";
+        const date = model.localDay(new Date(year, month, day));
+        const trained = marked.has(date);
+        return `<td><time datetime="${date}"${trained ? ' class="has-workout"' : ""}${day === now.getDate() ? ' aria-current="date"' : ""}>
+          ${day}${trained ? '<span class="day-status"> — тренировка</span>' : ""}
+          </time></td>`;
+      });
+      return `<tr>${days.join("")}</tr>`;
+    });
+    return `<div class="panel"><table class="diary-calendar">
+      <caption>${safe(label[0].toUpperCase() + label.slice(1))}</caption>
+      <thead><tr>${weekdays.map(day => `<th scope="col">${day}</th>`).join("")}</tr></thead>
+      <tbody>${weeks.join("")}</tbody>
+      </table></div>`;
+  }
+
+  function diaryResults(now) {
+    const workouts = model.filterWorkouts(state.history, resolvedWorkoutFilters(ui.workoutFilters.diary, true), now);
     if (!workouts.length) {
       const message = state.history.length ? "По выбранным фильтрам тренировок нет."
         : "Здесь появится итог после сохранения первой тренировки.";
@@ -1015,7 +1047,7 @@
   }
 
   function openTab(tab) {
-    if (tab !== ui.tab && ui.workoutFilters[ui.tab]) ui.workoutFilters[ui.tab] = { ...defaultWorkoutFilters };
+    if (tab !== ui.tab && ui.workoutFilters[ui.tab]) ui.workoutFilters[ui.tab] = defaultWorkoutFilters(ui.tab);
     if (tab !== "settings") ui.pendingRestore = null;
     ui.tab = tab;
     ui.workoutView = "home";
@@ -1126,7 +1158,7 @@
     }
     if (action === "program-analytics") {
       openTab("analytics");
-      ui.workoutFilters.analytics = { ...defaultWorkoutFilters, period: "all",
+      ui.workoutFilters.analytics = { ...defaultWorkoutFilters("analytics"), period: "all",
         collection: id === model.activeProgram(state.programSelection).id ? "active" : id };
       render(false);
       return;

@@ -369,7 +369,7 @@
 
   globalThis.WorkoutModel = {
     stagesFor, restoreDraft, workoutComment, phaseLabels, recordFreeExercise, finishFreeExercises, freeExercises,
-    exerciseProgress, workoutFamily, filterWorkouts, analyticsTotals,
+    exerciseProgress, workoutFamily, localDay, filterWorkouts, analyticsTotals,
     numericLoads, initialState, clone, newWorkout, activeProgram, programForWorkout, selectProgram, exercisePlan,
     makeSet, orderedSets, currentSet, canLogWarmup, isPending,
     recordSet, recordSkip, nextPending, changeRounds, startStrength, stopStrength, isTiming, strengthSeconds, summary
